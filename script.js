@@ -43,6 +43,7 @@ function openGame(game, name) {
   if (game === 'memory') activeCleanup = memoryGame();
   if (game === 'pong') activeCleanup = pongGame();
   if (game === 'cars') activeCleanup = carsGame();
+  if (game === 'pulse') activeCleanup = pulseGame();
 }
 function closeGame() {
   if (activeCleanup) activeCleanup();
@@ -193,6 +194,179 @@ function carsGame() {
   timer = setInterval(loop, 16);
   draw();
   return () => { clearInterval(timer); window.removeEventListener('keydown', key); };
+}
+
+function pulseGame() {
+  const canvas = makeCanvas(600), ctx = canvas.getContext('2d');
+  canvas.height = 400;
+
+  const ground = 320, size = 34, playerX = 105, speed = 280;
+  let player, obstacles, score, running, gameOver, frame, lastTime, prompt;
+
+  function reset() {
+    player = { y: ground - size, velocity: 0, rotation: 0, grounded: true };
+    obstacles = [{ x: 590, type: 'spike', width: 38, height: 38 }];
+    score = 0;
+    gameOver = false;
+    running = true;
+    lastTime = 0;
+    prompt?.remove();
+    frame = requestAnimationFrame(loop);
+    draw();
+  }
+
+  function start() {
+    if (!running && !gameOver) reset();
+  }
+
+  function jump() {
+    if (player.grounded && running) {
+      player.velocity = -570;
+      player.grounded = false;
+    }
+  }
+
+  function key(e) {
+    if (e.code !== 'Space' && e.code !== 'ArrowUp' && e.code !== 'KeyW') return;
+    e.preventDefault();
+    if (!running && !gameOver) start();
+    else jump();
+  }
+
+  function pointer() {
+    if (!running && !gameOver) start();
+    else jump();
+  }
+
+  function loop(now) {
+    if (!running) return;
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
+    lastTime = now;
+    score += dt * 10;
+
+    player.velocity += 1650 * dt;
+    player.y += player.velocity * dt;
+    if (player.y >= ground - size) {
+      player.y = ground - size;
+      player.velocity = 0;
+      player.grounded = true;
+      player.rotation = 0;
+    } else {
+      player.rotation += dt * 7;
+    }
+
+    obstacles.forEach(obstacle => { obstacle.x -= speed * dt; });
+    obstacles = obstacles.filter(obstacle => obstacle.x + obstacle.width > -10);
+    const last = obstacles[obstacles.length - 1];
+    if (last.x < 620) {
+      const gap = 270 + Math.random() * 145;
+      const type = Math.random() < 0.72 ? 'spike' : 'block';
+      obstacles.push({
+        x: last.x + gap,
+        type,
+        width: type === 'spike' ? 38 : 40,
+        height: type === 'spike' ? 38 : 46
+      });
+    }
+
+    const hit = obstacles.some(obstacle => {
+      const obstacleTop = ground - obstacle.height;
+      return playerX + size - 5 > obstacle.x + 5 &&
+        playerX + 5 < obstacle.x + obstacle.width - 5 &&
+        player.y + size - 4 > obstacleTop;
+    });
+    if (hit) {
+      finish();
+      return;
+    }
+
+    draw();
+    frame = requestAnimationFrame(loop);
+  }
+
+  function finish() {
+    running = false;
+    gameOver = true;
+    const result = overlay(`<h2>RUN OVER</h2><p>Score: ${Math.floor(score)}</p><button>TRY AGAIN</button>`);
+    result.querySelector('button').onclick = () => { result.remove(); reset(); };
+  }
+
+  function draw() {
+    ctx.fillStyle = '#171722';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#29283a';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < canvas.width; x += 40) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, ground);
+      ctx.stroke();
+    }
+    for (let y = 0; y < ground; y += 40) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#302751';
+    ctx.fillRect(0, ground, canvas.width, canvas.height - ground);
+    ctx.fillStyle = '#59d8dc';
+    ctx.fillRect(0, ground, canvas.width, 4);
+
+    obstacles.forEach(obstacle => {
+      ctx.fillStyle = obstacle.type === 'spike' ? '#ff7043' : '#7c5cff';
+      ctx.strokeStyle = '#f3f1eb';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (obstacle.type === 'spike') {
+        ctx.moveTo(obstacle.x, ground);
+        ctx.lineTo(obstacle.x + obstacle.width / 2, ground - obstacle.height);
+        ctx.lineTo(obstacle.x + obstacle.width, ground);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(obstacle.x, ground - obstacle.height, obstacle.width, obstacle.height);
+        ctx.strokeRect(obstacle.x, ground - obstacle.height, obstacle.width, obstacle.height);
+      }
+    });
+
+    ctx.save();
+    ctx.translate(playerX + size / 2, player.y + size / 2);
+    ctx.rotate(player.rotation);
+    ctx.fillStyle = '#b7ff32';
+    ctx.fillRect(-size / 2, -size / 2, size, size);
+    ctx.strokeStyle = '#f3f1eb';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-size / 2, -size / 2, size, size);
+    ctx.restore();
+
+    ctx.fillStyle = '#f3f1eb';
+    ctx.font = '900 20px Arial';
+    ctx.fillText(`SCORE ${Math.floor(score)}`, 18, 30);
+    ctx.font = '700 14px Arial';
+    ctx.fillText('SPACE / ↑ / TAP TO JUMP', 18, 54);
+  }
+
+  canvas.addEventListener('pointerdown', pointer);
+  window.addEventListener('keydown', key);
+  player = { y: ground - size, velocity: 0, rotation: 0, grounded: true };
+  obstacles = [{ x: 590, type: 'spike', width: 38, height: 38 }];
+  score = 0;
+  running = false;
+  gameOver = false;
+  prompt = overlay('<h2>PULSE RUN</h2><p>Jump over the blocks and spikes.</p><button>START RUN</button>');
+  prompt.querySelector('button').onclick = start;
+  draw();
+
+  return () => {
+    running = false;
+    cancelAnimationFrame(frame);
+    canvas.removeEventListener('pointerdown', pointer);
+    window.removeEventListener('keydown', key);
+    prompt?.remove();
+  };
 }
 
 function tetrisGame() {
