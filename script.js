@@ -687,6 +687,80 @@ function runnerGame() {
     ctx.stroke();
   }
 
+  function drawTreadmill(x, frontY, theme) {
+    const backY = frontY - 90, frontHalf = 88, backHalf = 52;
+    ctx.beginPath();
+    ctx.moveTo(x - frontHalf, frontY);
+    ctx.lineTo(x + frontHalf, frontY);
+    ctx.lineTo(x + backHalf, backY);
+    ctx.lineTo(x - backHalf, backY);
+    ctx.closePath();
+    ctx.fillStyle = '#252b33';
+    ctx.fill();
+    ctx.strokeStyle = '#111820';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x - frontHalf, frontY);
+    ctx.lineTo(x + frontHalf, frontY);
+    ctx.lineTo(x + frontHalf, frontY + 9);
+    ctx.lineTo(x - frontHalf, frontY + 9);
+    ctx.closePath();
+    ctx.fillStyle = '#111820';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(x - backHalf + 4, backY + 4);
+    ctx.lineTo(x + backHalf - 4, backY + 4);
+    ctx.lineTo(x + frontHalf - 5, frontY - 3);
+    ctx.lineTo(x - frontHalf + 5, frontY - 3);
+    ctx.closePath();
+    ctx.fillStyle = '#424b55';
+    ctx.fill();
+    ctx.strokeStyle = '#929da5';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#8d9ba4';
+    ctx.lineWidth = 2;
+    for (let stripe = 1; stripe <= 4; stripe++) {
+      const progress = stripe / 5;
+      const y = backY + progress * (frontY - backY);
+      const half = backHalf + progress * (frontHalf - backHalf);
+      ctx.beginPath();
+      ctx.moveTo(x - half + 7, y);
+      ctx.lineTo(x + half - 7, y);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = theme.courseEdge;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x - backHalf + 1, backY + 3);
+    ctx.lineTo(x - frontHalf + 2, frontY - 3);
+    ctx.moveTo(x + backHalf - 1, backY + 3);
+    ctx.lineTo(x + frontHalf - 2, frontY - 3);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#202730';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x - 26, backY + 3);
+    ctx.lineTo(x - 30, backY - 34);
+    ctx.moveTo(x + 26, backY + 3);
+    ctx.lineTo(x + 30, backY - 34);
+    ctx.stroke();
+    ctx.fillStyle = '#202730';
+    ctx.fillRect(x - 42, backY - 60, 84, 26);
+    ctx.fillStyle = theme.boost[1];
+    ctx.fillRect(x - 30, backY - 55, 60, 13);
+    ctx.fillStyle = '#fffdf5';
+    ctx.font = 'bold 10px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('START', x, backY - 39);
+  }
+
   function draw() {
     const theme = currentTheme();
     const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
@@ -699,6 +773,7 @@ function runnerGame() {
     const center = canvas.width / 2;
     const roadBottom = canvas.height - 30;
     drawKeyCourse(roadBottom, theme);
+    if (distance < 55) drawTreadmill(center, roadBottom - 2, theme);
 
     obstacles.sort((a, b) => b.distance - a.distance);
     obstacles.forEach(obstacle => {
@@ -733,33 +808,26 @@ function runnerGame() {
 
     const playerX = center + lane * roadHalfWidth(1) * 0.56;
     const playerY = roadBottom - 8 - jump * 34;
-    const runCycle = Math.sin(distance * 1.1) * 7;
+    const runCycle = Math.round(Math.sin(distance * 1.1) * 3);
     ctx.fillStyle = 'rgba(0, 0, 0, .35)';
     ctx.beginPath();
     ctx.ellipse(playerX, roadBottom - 3, 25 - jump * 2, 8, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#182431';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(playerX - 5, playerY - 12);
-    ctx.lineTo(playerX - 10 + runCycle, playerY + 1);
-    ctx.moveTo(playerX + 5, playerY - 12);
-    ctx.lineTo(playerX + 10 - runCycle, playerY + 1);
-    ctx.stroke();
+    ctx.fillStyle = '#1d2832';
+    ctx.fillRect(playerX - 11 + runCycle, playerY - 19, 9, 19);
+    ctx.fillRect(playerX + 2 - runCycle, playerY - 19, 9, 19);
+    ctx.fillStyle = '#182431';
+    ctx.fillRect(playerX - 13 + runCycle, playerY - 3, 11, 4);
+    ctx.fillRect(playerX + 2 - runCycle, playerY - 3, 11, 4);
     ctx.fillStyle = '#176f9d';
-    ctx.fillRect(playerX - 9, playerY - 38, 18, 27);
-    ctx.strokeStyle = '#1c3547';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(playerX - 8, playerY - 34);
-    ctx.lineTo(playerX - 15 - runCycle * 0.4, playerY - 17);
-    ctx.moveTo(playerX + 8, playerY - 34);
-    ctx.lineTo(playerX + 15 + runCycle * 0.4, playerY - 17);
-    ctx.stroke();
-    ctx.fillStyle = '#202b36';
-    ctx.beginPath();
-    ctx.arc(playerX, playerY - 47, 8, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(playerX - 13, playerY - 47, 26, 28);
+    ctx.fillStyle = '#d6a27d';
+    ctx.fillRect(playerX - 20, playerY - 45 - runCycle, 7, 23);
+    ctx.fillRect(playerX + 13, playerY - 45 + runCycle, 7, 23);
+    ctx.fillRect(playerX - 10, playerY - 68, 20, 19);
+    ctx.fillStyle = '#5b3b2b';
+    ctx.fillRect(playerX - 10, playerY - 69, 20, 5);
+    ctx.fillRect(playerX - 10, playerY - 64, 4, 7);
 
     ctx.fillStyle = '#fff4da';
     ctx.font = '900 20px Arial';
@@ -792,7 +860,7 @@ function runnerGame() {
   boostFlash = 0;
   running = false;
   gameOver = false;
-  prompt = overlay(`<h2>KEYBOARD RUNNER 3D</h2><p>${currentTheme().name}: dodge the raised keys and reach the finish.</p><p>Collect candy boosts for +1 speed!</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>`);
+  prompt = overlay(`<h2>KEYBOARD RUNNER 3D</h2><p>${currentTheme().name}: start on the treadmill, then dodge raised keys and reach the finish.</p><p>Collect candy boosts for +1 speed!</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>`);
   prompt.querySelector('button').onclick = start;
   draw();
 
