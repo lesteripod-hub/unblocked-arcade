@@ -151,6 +151,19 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   border-left:22px solid transparent; border-right:22px solid transparent;
   border-bottom:42px solid var(--orange); filter:drop-shadow(0 0 4px var(--orange));
 }
+.tiny-blocks-art { background:linear-gradient(#8ed6f2 0 62%, #d9f0c3 62%); }
+.tiny-sun { position:absolute; top:24px; right:30%; width:42px; height:42px; border-radius:50%; background:#fff2a6; }
+.tiny-hill {
+  position:absolute; left:-5%; right:-5%; bottom:34px; height:72px;
+  background:#79b98d; clip-path:polygon(0 45%, 18% 5%, 35% 48%, 54% 0, 77% 42%, 100% 10%, 100% 100%, 0 100%);
+}
+.tiny-ground { position:absolute; left:0; right:0; bottom:0; height:38px; background:linear-gradient(#70bd53 0 12px, #9a6540 12px 100%); border-top:2px solid var(--ink); }
+.tiny-player { position:absolute; left:24%; bottom:38px; width:28px; height:40px; background:linear-gradient(#45b9b2 0 40%, #f28a58 40% 72%, #263d57 72%); border:2px solid var(--ink); }
+.tiny-block { position:absolute; right:23%; bottom:38px; width:38px; height:38px; background:linear-gradient(#9bdf68 0 8px, #70bd53 8px 100%); border:2px solid var(--ink); box-shadow:inset -7px -6px #51863e; }
+.block-toolbar { position:absolute; z-index:2; top:10px; left:50%; transform:translateX(-50%); display:flex; gap:6px; max-width:94%; }
+.block-toolbar button { border:2px solid var(--ink); background:var(--paper); padding:7px 10px; font-size:12px; font-weight:900; white-space:nowrap; cursor:pointer; }
+.block-toolbar button.selected { background:var(--lime); box-shadow:3px 3px 0 var(--ink); }
+.block-count { align-self:center; padding:0 6px; color:var(--paper); font-size:12px; font-weight:900; white-space:nowrap; text-shadow:1px 1px var(--ink); }
 .modal { position: fixed; inset: 0; z-index: 30; background: rgba(17,17,22,.78); display: none; align-items: center; justify-content: center; padding: 28px; }
 .modal.open { display:flex; }
 .modal-panel { width:min(900px, 96vw); height:min(720px, 92vh); background: var(--paper); border:3px solid var(--ink); box-shadow:12px 12px 0 var(--lime); }

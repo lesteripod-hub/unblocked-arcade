@@ -44,6 +44,7 @@ function openGame(game, name) {
   if (game === 'pong') activeCleanup = pongGame();
   if (game === 'cars') activeCleanup = carsGame();
   if (game === 'pulse') activeCleanup = pulseGame();
+  if (game === 'tiny-blocks') activeCleanup = tinyBlocksGame();
 }
 function closeGame() {
   if (activeCleanup) activeCleanup();
@@ -365,6 +366,243 @@ function pulseGame() {
     cancelAnimationFrame(frame);
     canvas.removeEventListener('pointerdown', pointer);
     window.removeEventListener('keydown', key);
+    prompt?.remove();
+  };
+}
+
+function tinyBlocksGame() {
+  const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
+  canvas.height = 384;
+
+  const tile = 32, columns = 64, rows = 12;
+  const blockNames = ['Grass', 'Dirt', 'Stone'];
+  const world = Array.from({length: rows}, () => Array(columns).fill(null));
+  const keys = new Set();
+  let selectedBlock = 0, player, cameraX = 0, running = false, frame;
+  let lastTime = 0, placed = 0, removed = 0, prompt;
+
+  function surfaceAt(x) {
+    return 7 + Math.floor(Math.sin(x * 0.29) * 1.1 + Math.cos(x * 0.14) * 0.7);
+  }
+
+  for (let x = 0; x < columns; x++) {
+    const surface = surfaceAt(x);
+    for (let y = surface; y < rows; y++) {
+      world[y][x] = y === surface ? 0 : y < surface + 3 ? 1 : 2;
+    }
+  }
+
+  player = {x: 4 * tile, y: surfaceAt(4) * tile - 28, width: 22, height: 28, vx: 0, vy: 0, grounded: true};
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'block-toolbar';
+  const status = document.createElement('span');
+  status.className = 'block-count';
+  toolbar.appendChild(status);
+  const blockButtons = blockNames.map((name, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${index + 1} ${name}`;
+    button.className = index === selectedBlock ? 'selected' : '';
+    button.setAttribute('aria-pressed', String(index === selectedBlock));
+    button.addEventListener('click', () => selectBlock(index));
+    toolbar.appendChild(button);
+    return button;
+  });
+  stage.appendChild(toolbar);
+
+  function updateStatus() {
+    status.textContent = `Built ${placed} · Broken ${removed}`;
+  }
+
+  function selectBlock(index) {
+    selectedBlock = index;
+    blockButtons.forEach((button, i) => {
+      button.classList.toggle('selected', i === index);
+      button.setAttribute('aria-pressed', String(i === index));
+    });
+  }
+
+  function isSolidAt(x, y) {
+    const col = Math.floor(x / tile), row = Math.floor(y / tile);
+    if (col < 0 || col >= columns || row >= rows) return true;
+    return row >= 0 && world[row][col] !== null;
+  }
+
+  function overlapsWorld(x, y) {
+    const inset = 2;
+    return isSolidAt(x + inset, y + inset) ||
+      isSolidAt(x + player.width - inset, y + inset) ||
+      isSolidAt(x + inset, y + player.height - inset) ||
+      isSolidAt(x + player.width - inset, y + player.height - inset);
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    lastTime = 0;
+    prompt?.remove();
+    frame = requestAnimationFrame(loop);
+    draw();
+  }
+
+  function keyDown(e) {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+    if (e.code === 'Digit1') selectBlock(0);
+    if (e.code === 'Digit2') selectBlock(1);
+    if (e.code === 'Digit3') selectBlock(2);
+    if (e.code === 'Space' && player.grounded && running) {
+      player.vy = -390;
+      player.grounded = false;
+    }
+    keys.add(e.code);
+  }
+
+  function keyUp(e) {
+    keys.delete(e.code);
+  }
+
+  function blockContextMenu(e) {
+    e.preventDefault();
+  }
+
+  function pointerDown(e) {
+    if (!running) return;
+    e.preventDefault();
+    const bounds = canvas.getBoundingClientRect();
+    const worldX = (e.clientX - bounds.left) * canvas.width / bounds.width + cameraX;
+    const worldY = (e.clientY - bounds.top) * canvas.height / bounds.height;
+    const col = Math.floor(worldX / tile), row = Math.floor(worldY / tile);
+    if (col < 0 || col >= columns || row < 0 || row >= rows) return;
+
+    const blockCenterX = col * tile + tile / 2;
+    const blockCenterY = row * tile + tile / 2;
+    if (Math.hypot(blockCenterX - (player.x + player.width / 2), blockCenterY - (player.y + player.height / 2)) > tile * 5) return;
+
+    if (e.button === 2) {
+      if (world[row][col] !== null) {
+        world[row][col] = null;
+        removed++;
+        updateStatus();
+      }
+    } else if (world[row][col] === null) {
+      const intersectsPlayer = col * tile < player.x + player.width &&
+        (col + 1) * tile > player.x &&
+        row * tile < player.y + player.height &&
+        (row + 1) * tile > player.y;
+      if (!intersectsPlayer) {
+        world[row][col] = selectedBlock;
+        placed++;
+        updateStatus();
+      }
+    }
+    draw();
+  }
+
+  function loop(now) {
+    if (!running) return;
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
+    lastTime = now;
+    const left = keys.has('ArrowLeft') || keys.has('KeyA');
+    const right = keys.has('ArrowRight') || keys.has('KeyD');
+    player.vx = (right ? 180 : 0) - (left ? 180 : 0);
+
+    const moveX = player.vx * dt;
+    player.x = Math.max(0, Math.min(columns * tile - player.width, player.x + moveX));
+    if (overlapsWorld(player.x, player.y)) player.x -= moveX;
+
+    player.vy = Math.min(player.vy + 1050 * dt, 520);
+    const moveY = player.vy * dt;
+    player.y += moveY;
+    player.grounded = false;
+    if (overlapsWorld(player.x, player.y)) {
+      player.y -= moveY;
+      if (moveY > 0) player.grounded = true;
+      player.vy = 0;
+    }
+
+    cameraX = Math.max(0, Math.min(columns * tile - canvas.width, player.x - canvas.width / 2));
+    draw();
+    frame = requestAnimationFrame(loop);
+  }
+
+  function drawBlock(col, row, type) {
+    const x = col * tile - cameraX, y = row * tile;
+    const colors = [['#70bd53', '#51863e'], ['#9a6540', '#75462e'], ['#9aa3a8', '#717a80']];
+    const [base, detail] = colors[type];
+    ctx.fillStyle = base;
+    ctx.fillRect(x, y, tile, tile);
+    if (type === 0) {
+      ctx.fillStyle = '#9bdf68';
+      ctx.fillRect(x, y, tile, 8);
+    }
+    ctx.fillStyle = detail;
+    ctx.fillRect(x + 5 + (col * 7 % 14), y + 14 + (row * 5 % 10), 5, 4);
+    ctx.strokeStyle = 'rgba(25, 38, 42, .28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, tile - 1, tile - 1);
+  }
+
+  function draw() {
+    ctx.fillStyle = '#8ed6f2';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#fff2a6';
+    ctx.beginPath();
+    ctx.arc(535, 58, 25, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#79b98d';
+    ctx.beginPath();
+    ctx.moveTo(0, 245);
+    for (let x = 0; x <= canvas.width; x += 16) {
+      ctx.lineTo(x, 220 + Math.sin((x + cameraX * 0.25) * 0.014) * 18);
+    }
+    ctx.lineTo(canvas.width, 384);
+    ctx.lineTo(0, 384);
+    ctx.fill();
+
+    const firstCol = Math.max(0, Math.floor(cameraX / tile));
+    const lastCol = Math.min(columns - 1, firstCol + Math.ceil(canvas.width / tile) + 1);
+    for (let row = 0; row < rows; row++) {
+      for (let col = firstCol; col <= lastCol; col++) {
+        if (world[row][col] !== null) drawBlock(col, row, world[row][col]);
+      }
+    }
+
+    const avatarX = player.x - cameraX;
+    ctx.fillStyle = '#263d57';
+    ctx.fillRect(avatarX + 2, player.y + 16, 8, 12);
+    ctx.fillRect(avatarX + 13, player.y + 16, 8, 12);
+    ctx.fillStyle = '#f28a58';
+    ctx.fillRect(avatarX + 1, player.y + 10, 20, 12);
+    ctx.fillStyle = '#45b9b2';
+    ctx.fillRect(avatarX + 3, player.y, 16, 14);
+    ctx.fillStyle = '#17232c';
+    ctx.fillRect(avatarX + 7, player.y + 5, 3, 3);
+    ctx.fillRect(avatarX + 14, player.y + 5, 3, 3);
+
+    ctx.fillStyle = '#17232c';
+    ctx.font = '900 15px Arial';
+    ctx.fillText(`BUILT ${placed}  •  BROKEN ${removed}`, 14, canvas.height - 14);
+  }
+
+  canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('contextmenu', blockContextMenu);
+  window.addEventListener('keydown', keyDown);
+  window.addEventListener('keyup', keyUp);
+  updateStatus();
+  prompt = overlay('<h2>TINY BLOCKS</h2><p>Explore and build your own little world.</p><button>START BUILDING</button>');
+  prompt.querySelector('button').onclick = start;
+  draw();
+
+  return () => {
+    running = false;
+    cancelAnimationFrame(frame);
+    canvas.removeEventListener('pointerdown', pointerDown);
+    canvas.removeEventListener('contextmenu', blockContextMenu);
+    window.removeEventListener('keydown', keyDown);
+    window.removeEventListener('keyup', keyUp);
+    toolbar.remove();
     prompt?.remove();
   };
 }
