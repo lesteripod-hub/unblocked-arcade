@@ -381,16 +381,46 @@ function runnerGame() {
 
   const horizon = 112, farDistance = 70;
   const stageLength = 240;
+  const themes = [
+    {
+      name: 'Chocolate Cavern',
+      sky: ['#192338', '#364b60', '#17202c'],
+      wall: '#49331f', wallSeam: 'rgba(205, 157, 101, .26)', course: '#72583b',
+      keyFront: '#59432d', keyTopA: '#c2a880', keyTopB: '#b69a70',
+      keyLine: '#755c3e', courseEdge: '#d3b88a', letter: 'rgba(62, 47, 31, .75)',
+      obstacle: ['#edc16e', '#e65f4c', '#873b32'],
+      boost: ['#fff3a6', '#f38cbe', '#a8437a']
+    },
+    {
+      name: 'Candy Kingdom',
+      sky: ['#492650', '#bd7194', '#583452'],
+      wall: '#754362', wallSeam: 'rgba(255, 215, 232, .38)', course: '#a96583',
+      keyFront: '#82445d', keyTopA: '#ffd5e3', keyTopB: '#f4b4d2',
+      keyLine: '#98546c', courseEdge: '#ffe1ef', letter: 'rgba(89, 43, 66, .8)',
+      obstacle: ['#b8f5f0', '#7dd5cf', '#328f96'],
+      boost: ['#fff3a6', '#ffac49', '#d06e36'],
+      sprinkles: ['#ffec8a', '#a9f3c8', '#f2efff']
+    }
+  ];
   let lane, jump, jumpVelocity, obstacles, distance, score, running, gameOver;
+  let boosts, speedBoosts, nextBoostSpawn, boostFlash;
   let frame, lastTime, prompt, stage;
+
+  function currentTheme() {
+    return themes[(stage - 1) % themes.length];
+  }
 
   function reset() {
     lane = 0;
     jump = 0;
     jumpVelocity = 0;
     obstacles = [];
+    boosts = [];
     distance = 0;
     score = 0;
+    speedBoosts = 0;
+    nextBoostSpawn = 0;
+    boostFlash = 0;
     gameOver = false;
     running = true;
     lastTime = 0;
@@ -423,9 +453,10 @@ function runnerGame() {
     if (!running) return;
     const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
     lastTime = now;
-    const speed = 22 + Math.min(score * 0.025, 12);
+    const speed = 22 + Math.min(score * 0.025, 12) + speedBoosts;
     distance += speed * dt;
     score += dt * 10;
+    boostFlash = Math.max(0, boostFlash - dt);
     if (distance >= stageLength) {
       completeStage();
       return;
@@ -444,6 +475,32 @@ function runnerGame() {
         distance: farDistance,
         height: 0.8 + Math.random() * 0.25
       });
+    }
+
+    boosts.forEach(boost => { boost.distance -= speed * dt; });
+    boosts = boosts.filter(boost => boost.distance > -4);
+    if (distance >= nextBoostSpawn && distance < stageLength - farDistance) {
+      const safeLanes = [-1, 0, 1].filter(boostLane =>
+        !obstacles.some(obstacle => obstacle.lane === boostLane &&
+          Math.abs(obstacle.distance - farDistance) < 15)
+      );
+      const lanes = safeLanes.length ? safeLanes : [-1, 0, 1];
+      boosts.push({
+        lane: lanes[Math.floor(Math.random() * lanes.length)],
+        distance: farDistance
+      });
+      nextBoostSpawn = distance + 58;
+    }
+
+    const collected = boosts.filter(boost =>
+      boost.lane === lane && boost.distance <= 2.2 && boost.distance >= -0.5
+    ).length;
+    if (collected) {
+      speedBoosts += collected;
+      boostFlash = 1.25;
+      boosts = boosts.filter(boost =>
+        boost.lane !== lane || boost.distance > 2.2 || boost.distance < -0.5
+      );
     }
 
     const collision = obstacles.some(obstacle =>
@@ -520,7 +577,7 @@ function runnerGame() {
     ctx.stroke();
   }
 
-  function drawKeyCourse(roadBottom) {
+  function drawKeyCourse(roadBottom, theme) {
     const center = canvas.width / 2;
     const leftAtHorizon = center - 42, rightAtHorizon = center + 42;
     const leftAtBottom = center - 320, rightAtBottom = center + 320;
@@ -531,7 +588,7 @@ function runnerGame() {
     ctx.lineTo(rightAtBottom, roadBottom);
     ctx.lineTo(leftAtBottom, roadBottom);
     ctx.closePath();
-    ctx.fillStyle = '#72583b';
+    ctx.fillStyle = theme.course;
     ctx.fill();
 
     [-1, 1].forEach(side => {
@@ -543,11 +600,11 @@ function runnerGame() {
       ctx.lineTo(side < 0 ? 0 : canvas.width, roadBottom);
       ctx.closePath();
       ctx.clip();
-      ctx.fillStyle = '#49331f';
+      ctx.fillStyle = theme.wall;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       for (let y = 16; y < roadBottom; y += 24) {
         const offset = Math.floor(y / 24) % 2 ? 17 : 0;
-        ctx.strokeStyle = 'rgba(205, 157, 101, .26)';
+        ctx.strokeStyle = theme.wallSeam;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(0, y);
@@ -558,6 +615,12 @@ function runnerGame() {
           ctx.moveTo(x, y - 24);
           ctx.lineTo(x, y);
           ctx.stroke();
+          if (theme.sprinkles) {
+            ctx.fillStyle = theme.sprinkles[Math.floor(x / 38 + y / 24) % theme.sprinkles.length];
+            ctx.beginPath();
+            ctx.arc(x + 8, y - 12, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
       ctx.restore();
@@ -588,7 +651,7 @@ function runnerGame() {
         ctx.lineTo(rightNear - inset, nearY + frontDepth);
         ctx.lineTo(leftNear + inset, nearY + frontDepth);
         ctx.closePath();
-        ctx.fillStyle = '#59432d';
+        ctx.fillStyle = theme.keyFront;
         ctx.fill();
 
         ctx.beginPath();
@@ -597,16 +660,16 @@ function runnerGame() {
         ctx.lineTo(rightNear - inset, nearY);
         ctx.lineTo(leftNear + inset, nearY);
         ctx.closePath();
-        ctx.fillStyle = (row + column) % 2 ? '#c2a880' : '#b69a70';
+        ctx.fillStyle = (row + column) % 2 ? theme.keyTopA : theme.keyTopB;
         ctx.fill();
-        ctx.strokeStyle = '#755c3e';
+        ctx.strokeStyle = theme.keyLine;
         ctx.lineWidth = Math.max(0.7, nearT * 1.4);
         ctx.stroke();
 
         const label = labels[row % labels.length][column];
         const keyWidth = (rightNear - leftNear) * 0.42;
         const fontSize = Math.max(4, Math.min(15, (nearY - farY) * 0.42));
-        ctx.fillStyle = 'rgba(62, 47, 31, .75)';
+        ctx.fillStyle = theme.letter;
         ctx.font = `bold ${fontSize}px Arial`;
         ctx.textAlign = 'center';
         ctx.fillText(label, (leftFar + rightFar + leftNear + rightNear) / 4,
@@ -614,7 +677,7 @@ function runnerGame() {
       }
     }
 
-    ctx.strokeStyle = 'rgba(240, 207, 153, .55)';
+    ctx.strokeStyle = theme.courseEdge;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(leftAtHorizon, horizon);
@@ -625,23 +688,35 @@ function runnerGame() {
   }
 
   function draw() {
+    const theme = currentTheme();
     const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    sky.addColorStop(0, '#192338');
-    sky.addColorStop(0.48, '#364b60');
-    sky.addColorStop(1, '#17202c');
+    sky.addColorStop(0, theme.sky[0]);
+    sky.addColorStop(0.48, theme.sky[1]);
+    sky.addColorStop(1, theme.sky[2]);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const center = canvas.width / 2;
     const roadBottom = canvas.height - 30;
-    drawKeyCourse(roadBottom);
+    drawKeyCourse(roadBottom, theme);
 
     obstacles.sort((a, b) => b.distance - a.distance);
     obstacles.forEach(obstacle => {
       const point = project(obstacle.lane, obstacle.distance);
       const size = 28 * point.scale;
       drawBox(point.x, point.y, size, size * obstacle.height, size * 0.25,
-        ['#edc16e', '#e65f4c', '#873b32']);
+        theme.obstacle);
+    });
+
+    boosts.sort((a, b) => b.distance - a.distance);
+    boosts.forEach(boost => {
+      const point = project(boost.lane, boost.distance);
+      const size = 22 * point.scale;
+      drawBox(point.x, point.y, size, size * 0.7, size * 0.22, theme.boost);
+      ctx.fillStyle = '#fffdf5';
+      ctx.font = `900 ${Math.max(5, 9 * point.scale)}px Arial`;
+      ctx.textAlign = 'center';
+      ctx.fillText('+1', point.x, point.y - size * 0.28);
     });
 
     const remaining = stageLength - distance;
@@ -689,10 +764,18 @@ function runnerGame() {
     ctx.fillStyle = '#fff4da';
     ctx.font = '900 20px Arial';
     ctx.textAlign = 'left';
-    ctx.fillText(`STAGE ${stage}`, 18, 28);
+    ctx.fillText(`STAGE ${stage} · ${theme.name}`, 18, 28, 430);
     ctx.font = '700 14px Arial';
-    ctx.fillText(`${Math.floor(distance)} / ${stageLength} m`, 18, 48);
+    const speed = 22 + Math.min(score * 0.025, 12) + speedBoosts;
+    ctx.fillText(`${Math.floor(distance)} / ${stageLength} m · SPEED ${Math.floor(speed)}`, 18, 48);
+    if (boostFlash > 0) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fff3a6';
+      ctx.font = '900 18px Arial';
+      ctx.fillText('SPEED +1!', canvas.width - 18, 30);
+    }
     ctx.font = '700 12px Arial';
+    ctx.textAlign = 'left';
     ctx.fillText('A/D OR ←/→ MOVE   ·   SPACE / ↑ JUMP   ·   ESC EXIT', 18, canvas.height - 10);
   }
 
@@ -701,11 +784,15 @@ function runnerGame() {
   jump = 0;
   jumpVelocity = 0;
   obstacles = [];
+  boosts = [];
   distance = 0;
   score = 0;
+  speedBoosts = 0;
+  nextBoostSpawn = 0;
+  boostFlash = 0;
   running = false;
   gameOver = false;
-  prompt = overlay('<h2>KEYBOARD RUNNER 3D</h2><p>Run across the keyboard, dodge the raised keys, and reach the green finish.</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>');
+  prompt = overlay(`<h2>KEYBOARD RUNNER 3D</h2><p>${currentTheme().name}: dodge the raised keys and reach the finish.</p><p>Collect candy boosts for +1 speed!</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>`);
   prompt.querySelector('button').onclick = start;
   draw();
 
