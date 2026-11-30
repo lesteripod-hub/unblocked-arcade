@@ -380,8 +380,9 @@ function runnerGame() {
   canvas.classList.add('runner-canvas');
 
   const horizon = 112, farDistance = 70;
+  const stageLength = 240;
   let lane, jump, jumpVelocity, obstacles, distance, score, running, gameOver;
-  let frame, lastTime, prompt;
+  let frame, lastTime, prompt, stage;
 
   function reset() {
     lane = 0;
@@ -425,6 +426,10 @@ function runnerGame() {
     const speed = 22 + Math.min(score * 0.025, 12);
     distance += speed * dt;
     score += dt * 10;
+    if (distance >= stageLength) {
+      completeStage();
+      return;
+    }
 
     jumpVelocity -= 20 * dt;
     jump = Math.max(0, jump + jumpVelocity * dt);
@@ -432,7 +437,8 @@ function runnerGame() {
 
     obstacles.forEach(obstacle => { obstacle.distance -= speed * dt; });
     obstacles = obstacles.filter(obstacle => obstacle.distance > -4);
-    if (!obstacles.length || obstacles[obstacles.length - 1].distance < 45) {
+    if (distance < stageLength - farDistance &&
+        (!obstacles.length || obstacles[obstacles.length - 1].distance < 45)) {
       obstacles.push({
         lane: Math.floor(Math.random() * 3) - 1,
         distance: farDistance,
@@ -455,12 +461,22 @@ function runnerGame() {
   function finish() {
     running = false;
     gameOver = true;
-    const result = overlay(`<h2>RUN OVER</h2><p>Distance: ${Math.floor(score)} m</p><button>RUN AGAIN</button>`);
-    result.querySelector('button').onclick = () => { result.remove(); reset(); };
+    prompt = overlay(`<h2>RUN OVER</h2><p>Stage ${stage} · Distance: ${Math.floor(distance)} m</p><button>RUN AGAIN</button>`);
+    prompt.querySelector('button').onclick = reset;
+  }
+
+  function completeStage() {
+    running = false;
+    gameOver = true;
+    prompt = overlay(`<h2>STAGE ${stage} CLEAR!</h2><p>You reached the finish. Ready for the next course?</p><button>NEXT STAGE</button>`);
+    prompt.querySelector('button').onclick = () => {
+      stage++;
+      reset();
+    };
   }
 
   function roadHalfWidth(progress) {
-    return 8 + progress * 290;
+    return 42 + progress * 278;
   }
 
   function project(laneIndex, obstacleDistance) {
@@ -504,103 +520,183 @@ function runnerGame() {
     ctx.stroke();
   }
 
+  function drawKeyCourse(roadBottom) {
+    const center = canvas.width / 2;
+    const leftAtHorizon = center - 42, rightAtHorizon = center + 42;
+    const leftAtBottom = center - 320, rightAtBottom = center + 320;
+
+    ctx.beginPath();
+    ctx.moveTo(leftAtHorizon, horizon);
+    ctx.lineTo(rightAtHorizon, horizon);
+    ctx.lineTo(rightAtBottom, roadBottom);
+    ctx.lineTo(leftAtBottom, roadBottom);
+    ctx.closePath();
+    ctx.fillStyle = '#72583b';
+    ctx.fill();
+
+    [-1, 1].forEach(side => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(side < 0 ? 0 : canvas.width, 0);
+      ctx.lineTo(side < 0 ? leftAtHorizon : rightAtHorizon, horizon);
+      ctx.lineTo(side < 0 ? leftAtBottom : rightAtBottom, roadBottom);
+      ctx.lineTo(side < 0 ? 0 : canvas.width, roadBottom);
+      ctx.closePath();
+      ctx.clip();
+      ctx.fillStyle = '#49331f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let y = 16; y < roadBottom; y += 24) {
+        const offset = Math.floor(y / 24) % 2 ? 17 : 0;
+        ctx.strokeStyle = 'rgba(205, 157, 101, .26)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+        for (let x = offset; x < canvas.width; x += 38) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - 24);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    });
+
+    const rows = 16, columns = 10;
+    const scroll = (distance * 0.07) % 1;
+    const labels = ['QWERTYUIOP', 'ASDFGHJKL;', 'ZXCVBNM,./'];
+    for (let row = 0; row < rows; row++) {
+      const far = Math.min(1, (row + scroll) / rows);
+      const near = Math.min(1, (row + 1 + scroll) / rows);
+      if (near <= far) continue;
+      const farT = Math.pow(far, 1.65), nearT = Math.pow(near, 1.65);
+      const farY = horizon + farT * (roadBottom - horizon);
+      const nearY = horizon + nearT * (roadBottom - horizon);
+      const farHalf = 42 + far * 278, nearHalf = 42 + near * 278;
+      const frontDepth = Math.max(1, (nearY - farY) * 0.26);
+      for (let column = 0; column < columns; column++) {
+        const leftFar = center - farHalf + farHalf * 2 * column / columns;
+        const rightFar = center - farHalf + farHalf * 2 * (column + 1) / columns;
+        const leftNear = center - nearHalf + nearHalf * 2 * column / columns;
+        const rightNear = center - nearHalf + nearHalf * 2 * (column + 1) / columns;
+        const inset = Math.max(0.7, (nearY - farY) * 0.045);
+
+        ctx.beginPath();
+        ctx.moveTo(leftNear + inset, nearY);
+        ctx.lineTo(rightNear - inset, nearY);
+        ctx.lineTo(rightNear - inset, nearY + frontDepth);
+        ctx.lineTo(leftNear + inset, nearY + frontDepth);
+        ctx.closePath();
+        ctx.fillStyle = '#59432d';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(leftFar + inset, farY);
+        ctx.lineTo(rightFar - inset, farY);
+        ctx.lineTo(rightNear - inset, nearY);
+        ctx.lineTo(leftNear + inset, nearY);
+        ctx.closePath();
+        ctx.fillStyle = (row + column) % 2 ? '#c2a880' : '#b69a70';
+        ctx.fill();
+        ctx.strokeStyle = '#755c3e';
+        ctx.lineWidth = Math.max(0.7, nearT * 1.4);
+        ctx.stroke();
+
+        const label = labels[row % labels.length][column];
+        const keyWidth = (rightNear - leftNear) * 0.42;
+        const fontSize = Math.max(4, Math.min(15, (nearY - farY) * 0.42));
+        ctx.fillStyle = 'rgba(62, 47, 31, .75)';
+        ctx.font = `bold ${fontSize}px Arial`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, (leftFar + rightFar + leftNear + rightNear) / 4,
+          (farY + nearY) / 2 + fontSize * 0.32, keyWidth);
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(240, 207, 153, .55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(leftAtHorizon, horizon);
+    ctx.lineTo(leftAtBottom, roadBottom);
+    ctx.moveTo(rightAtHorizon, horizon);
+    ctx.lineTo(rightAtBottom, roadBottom);
+    ctx.stroke();
+  }
+
   function draw() {
     const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    sky.addColorStop(0, '#111827');
-    sky.addColorStop(0.55, '#34305c');
-    sky.addColorStop(1, '#171722');
+    sky.addColorStop(0, '#192338');
+    sky.addColorStop(0.48, '#364b60');
+    sky.addColorStop(1, '#17202c');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = '#59d8dc';
-    ctx.globalAlpha = 0.65;
-    for (let i = 0; i < 16; i++) {
-      const x = (i * 83 + 27) % canvas.width;
-      const y = 22 + (i * 37) % 76;
-      ctx.fillRect(x, y, 2, 2);
-    }
-    ctx.globalAlpha = 1;
-
     const center = canvas.width / 2;
     const roadBottom = canvas.height - 30;
-    ctx.beginPath();
-    ctx.moveTo(center - 8, horizon);
-    ctx.lineTo(center + 8, horizon);
-    ctx.lineTo(canvas.width - 30, roadBottom);
-    ctx.lineTo(30, roadBottom);
-    ctx.closePath();
-    ctx.fillStyle = '#24243a';
-    ctx.fill();
-
-    ctx.strokeStyle = '#59d8dc';
-    ctx.lineWidth = 3;
-    [-1, 1].forEach(side => {
-      ctx.beginPath();
-      ctx.moveTo(center + side * 8, horizon);
-      ctx.lineTo(center + side * 290, roadBottom);
-      ctx.stroke();
-    });
-
-    for (let divider = -1; divider <= 1; divider++) {
-      const x = center + divider * roadHalfWidth(1) * 0.56;
-      ctx.strokeStyle = divider === -1 || divider === 1 ? '#8a83b1' : '#f3f1eb';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(center + divider * 4, horizon);
-      ctx.lineTo(x, roadBottom);
-      ctx.stroke();
-    }
-
-    const stripeOffset = (distance * 0.055) % 0.12;
-    for (let i = 0; i < 10; i++) {
-      const progress = (i / 10 + stripeOffset) % 1;
-      const t = Math.pow(progress, 1.7);
-      const y = horizon + t * (roadBottom - horizon);
-      const half = roadHalfWidth(t);
-      ctx.strokeStyle = 'rgba(89, 216, 220, .16)';
-      ctx.lineWidth = 1 + t * 2;
-      ctx.beginPath();
-      ctx.moveTo(center - half, y);
-      ctx.lineTo(center + half, y);
-      ctx.stroke();
-    }
+    drawKeyCourse(roadBottom);
 
     obstacles.sort((a, b) => b.distance - a.distance);
     obstacles.forEach(obstacle => {
       const point = project(obstacle.lane, obstacle.distance);
       const size = 28 * point.scale;
       drawBox(point.x, point.y, size, size * obstacle.height, size * 0.25,
-        ['#ffb25c', '#ff7043', '#b94736']);
+        ['#edc16e', '#e65f4c', '#873b32']);
     });
 
+    const remaining = stageLength - distance;
+    if (remaining <= farDistance) {
+      const goal = project(0, remaining);
+      const size = 94 * goal.scale;
+      drawBox(goal.x, goal.y, size, 12 * goal.scale, 8 * goal.scale,
+        ['#d3ed75', '#93d935', '#559229']);
+      ctx.fillStyle = '#eaffaa';
+      ctx.font = `900 ${Math.max(8, 12 * goal.scale)}px Arial`;
+      ctx.textAlign = 'center';
+      ctx.fillText('FINISH', goal.x, goal.y - 14 * goal.scale);
+    }
+
     const playerX = center + lane * roadHalfWidth(1) * 0.56;
-    const playerY = roadBottom - 6 - jump * 34;
-    const runCycle = Math.sin(distance * 0.8) * 8;
+    const playerY = roadBottom - 8 - jump * 34;
+    const runCycle = Math.sin(distance * 1.1) * 7;
     ctx.fillStyle = 'rgba(0, 0, 0, .35)';
     ctx.beginPath();
     ctx.ellipse(playerX, roadBottom - 3, 25 - jump * 2, 8, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawBox(playerX, playerY - 30, 25, 38, 7, ['#9bdf68', '#b7ff32', '#75ad24']);
-    ctx.fillStyle = '#ffb58a';
-    ctx.fillRect(playerX - 8, playerY - 48, 16, 16);
-    ctx.fillStyle = '#25252d';
-    ctx.fillRect(playerX - 12, playerY - 51, 24, 6);
-    ctx.strokeStyle = '#59d8dc';
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#182431';
+    ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(playerX - 8, playerY - 2);
-    ctx.lineTo(playerX - 13 + runCycle, playerY + 13);
-    ctx.moveTo(playerX + 8, playerY - 2);
-    ctx.lineTo(playerX + 13 - runCycle, playerY + 13);
+    ctx.moveTo(playerX - 5, playerY - 12);
+    ctx.lineTo(playerX - 10 + runCycle, playerY + 1);
+    ctx.moveTo(playerX + 5, playerY - 12);
+    ctx.lineTo(playerX + 10 - runCycle, playerY + 1);
     ctx.stroke();
+    ctx.fillStyle = '#176f9d';
+    ctx.fillRect(playerX - 9, playerY - 38, 18, 27);
+    ctx.strokeStyle = '#1c3547';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(playerX - 8, playerY - 34);
+    ctx.lineTo(playerX - 15 - runCycle * 0.4, playerY - 17);
+    ctx.moveTo(playerX + 8, playerY - 34);
+    ctx.lineTo(playerX + 15 + runCycle * 0.4, playerY - 17);
+    ctx.stroke();
+    ctx.fillStyle = '#202b36';
+    ctx.beginPath();
+    ctx.arc(playerX, playerY - 47, 8, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.fillStyle = '#f3f1eb';
+    ctx.fillStyle = '#fff4da';
     ctx.font = '900 20px Arial';
-    ctx.fillText(`DISTANCE ${Math.floor(score)} m`, 18, 30);
-    ctx.font = '700 13px Arial';
-    ctx.fillText('A/D OR ←/→ DODGE   ·   SPACE / ↑ JUMP   ·   ESC EXIT', 18, canvas.height - 10);
+    ctx.textAlign = 'left';
+    ctx.fillText(`STAGE ${stage}`, 18, 28);
+    ctx.font = '700 14px Arial';
+    ctx.fillText(`${Math.floor(distance)} / ${stageLength} m`, 18, 48);
+    ctx.font = '700 12px Arial';
+    ctx.fillText('A/D OR ←/→ MOVE   ·   SPACE / ↑ JUMP   ·   ESC EXIT', 18, canvas.height - 10);
   }
 
+  stage = 1;
   lane = 0;
   jump = 0;
   jumpVelocity = 0;
@@ -609,7 +705,7 @@ function runnerGame() {
   score = 0;
   running = false;
   gameOver = false;
-  prompt = overlay('<h2>NEON RUNNER 3D</h2><p>Dodge the neon blocks and jump to survive.</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>');
+  prompt = overlay('<h2>KEYBOARD RUNNER 3D</h2><p>Run across the keyboard, dodge the raised keys, and reach the green finish.</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>');
   prompt.querySelector('button').onclick = start;
   draw();
 
