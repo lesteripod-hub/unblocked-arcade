@@ -47,6 +47,7 @@ function openGame(game, name) {
   if (game === 'pong') activeCleanup = pongGame();
   if (game === 'cars') activeCleanup = carsGame();
   if (game === 'pulse') activeCleanup = pulseGame();
+  if (game === 'runner') activeCleanup = runnerGame();
   if (game === 'tiny-blocks') activeCleanup = tinyBlocksGame();
 }
 function closeGame() {
@@ -369,6 +370,254 @@ function pulseGame() {
     cancelAnimationFrame(frame);
     canvas.removeEventListener('pointerdown', pointer);
     window.removeEventListener('keydown', key);
+    prompt?.remove();
+  };
+}
+
+function runnerGame() {
+  const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
+  canvas.height = 420;
+  canvas.classList.add('runner-canvas');
+
+  const horizon = 112, farDistance = 70;
+  let lane, jump, jumpVelocity, obstacles, distance, score, running, gameOver;
+  let frame, lastTime, prompt;
+
+  function reset() {
+    lane = 0;
+    jump = 0;
+    jumpVelocity = 0;
+    obstacles = [];
+    distance = 0;
+    score = 0;
+    gameOver = false;
+    running = true;
+    lastTime = 0;
+    prompt?.remove();
+    frame = requestAnimationFrame(loop);
+    draw();
+  }
+
+  function start() {
+    if (!running && !gameOver) reset();
+  }
+
+  function keyDown(e) {
+    const controls = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'ArrowUp', 'KeyW', 'Enter'];
+    if (!controls.includes(e.code)) return;
+    e.preventDefault();
+    if (!running && !gameOver) {
+      if (e.code === 'Space' || e.code === 'Enter') start();
+      return;
+    }
+    if (e.repeat || gameOver) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') lane = Math.max(-1, lane - 1);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') lane = Math.min(1, lane + 1);
+    if ((e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') && jump === 0) {
+      jumpVelocity = 8;
+    }
+  }
+
+  function loop(now) {
+    if (!running) return;
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
+    lastTime = now;
+    const speed = 22 + Math.min(score * 0.025, 12);
+    distance += speed * dt;
+    score += dt * 10;
+
+    jumpVelocity -= 20 * dt;
+    jump = Math.max(0, jump + jumpVelocity * dt);
+    if (jump === 0) jumpVelocity = 0;
+
+    obstacles.forEach(obstacle => { obstacle.distance -= speed * dt; });
+    obstacles = obstacles.filter(obstacle => obstacle.distance > -4);
+    if (!obstacles.length || obstacles[obstacles.length - 1].distance < 45) {
+      obstacles.push({
+        lane: Math.floor(Math.random() * 3) - 1,
+        distance: farDistance,
+        height: 0.8 + Math.random() * 0.25
+      });
+    }
+
+    const collision = obstacles.some(obstacle =>
+      obstacle.lane === lane && obstacle.distance <= 2.2 && obstacle.distance >= -0.5
+    );
+    if (collision && jump < 0.75) {
+      finish();
+      return;
+    }
+
+    draw();
+    frame = requestAnimationFrame(loop);
+  }
+
+  function finish() {
+    running = false;
+    gameOver = true;
+    const result = overlay(`<h2>RUN OVER</h2><p>Distance: ${Math.floor(score)} m</p><button>RUN AGAIN</button>`);
+    result.querySelector('button').onclick = () => { result.remove(); reset(); };
+  }
+
+  function roadHalfWidth(progress) {
+    return 8 + progress * 290;
+  }
+
+  function project(laneIndex, obstacleDistance) {
+    const progress = Math.max(0, Math.min(1, 1 - obstacleDistance / farDistance));
+    const t = Math.pow(progress, 1.7);
+    const y = horizon + t * (canvas.height - horizon - 38);
+    return {
+      x: canvas.width / 2 + laneIndex * roadHalfWidth(t) * 0.56,
+      y,
+      scale: 0.15 + t * 1.15,
+      progress
+    };
+  }
+
+  function drawBox(x, bottom, width, height, depth, colors) {
+    const left = x - width / 2, right = x + width / 2;
+    const top = bottom - height;
+    const inset = depth;
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(left + inset, top - inset);
+    ctx.lineTo(right + inset, top - inset);
+    ctx.lineTo(right, top);
+    ctx.closePath();
+    ctx.fillStyle = colors[0];
+    ctx.fill();
+    ctx.strokeStyle = '#f3f1eb';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(left, top, width, height);
+    ctx.strokeRect(left, top, width, height);
+    ctx.beginPath();
+    ctx.moveTo(right, top);
+    ctx.lineTo(right + inset, top - inset);
+    ctx.lineTo(right + inset, bottom - inset);
+    ctx.lineTo(right, bottom);
+    ctx.closePath();
+    ctx.fillStyle = colors[2];
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function draw() {
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, '#111827');
+    sky.addColorStop(0.55, '#34305c');
+    sky.addColorStop(1, '#171722');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#59d8dc';
+    ctx.globalAlpha = 0.65;
+    for (let i = 0; i < 16; i++) {
+      const x = (i * 83 + 27) % canvas.width;
+      const y = 22 + (i * 37) % 76;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+
+    const center = canvas.width / 2;
+    const roadBottom = canvas.height - 30;
+    ctx.beginPath();
+    ctx.moveTo(center - 8, horizon);
+    ctx.lineTo(center + 8, horizon);
+    ctx.lineTo(canvas.width - 30, roadBottom);
+    ctx.lineTo(30, roadBottom);
+    ctx.closePath();
+    ctx.fillStyle = '#24243a';
+    ctx.fill();
+
+    ctx.strokeStyle = '#59d8dc';
+    ctx.lineWidth = 3;
+    [-1, 1].forEach(side => {
+      ctx.beginPath();
+      ctx.moveTo(center + side * 8, horizon);
+      ctx.lineTo(center + side * 290, roadBottom);
+      ctx.stroke();
+    });
+
+    for (let divider = -1; divider <= 1; divider++) {
+      const x = center + divider * roadHalfWidth(1) * 0.56;
+      ctx.strokeStyle = divider === -1 || divider === 1 ? '#8a83b1' : '#f3f1eb';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(center + divider * 4, horizon);
+      ctx.lineTo(x, roadBottom);
+      ctx.stroke();
+    }
+
+    const stripeOffset = (distance * 0.055) % 0.12;
+    for (let i = 0; i < 10; i++) {
+      const progress = (i / 10 + stripeOffset) % 1;
+      const t = Math.pow(progress, 1.7);
+      const y = horizon + t * (roadBottom - horizon);
+      const half = roadHalfWidth(t);
+      ctx.strokeStyle = 'rgba(89, 216, 220, .16)';
+      ctx.lineWidth = 1 + t * 2;
+      ctx.beginPath();
+      ctx.moveTo(center - half, y);
+      ctx.lineTo(center + half, y);
+      ctx.stroke();
+    }
+
+    obstacles.sort((a, b) => b.distance - a.distance);
+    obstacles.forEach(obstacle => {
+      const point = project(obstacle.lane, obstacle.distance);
+      const size = 28 * point.scale;
+      drawBox(point.x, point.y, size, size * obstacle.height, size * 0.25,
+        ['#ffb25c', '#ff7043', '#b94736']);
+    });
+
+    const playerX = center + lane * roadHalfWidth(1) * 0.56;
+    const playerY = roadBottom - 6 - jump * 34;
+    const runCycle = Math.sin(distance * 0.8) * 8;
+    ctx.fillStyle = 'rgba(0, 0, 0, .35)';
+    ctx.beginPath();
+    ctx.ellipse(playerX, roadBottom - 3, 25 - jump * 2, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawBox(playerX, playerY - 30, 25, 38, 7, ['#9bdf68', '#b7ff32', '#75ad24']);
+    ctx.fillStyle = '#ffb58a';
+    ctx.fillRect(playerX - 8, playerY - 48, 16, 16);
+    ctx.fillStyle = '#25252d';
+    ctx.fillRect(playerX - 12, playerY - 51, 24, 6);
+    ctx.strokeStyle = '#59d8dc';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(playerX - 8, playerY - 2);
+    ctx.lineTo(playerX - 13 + runCycle, playerY + 13);
+    ctx.moveTo(playerX + 8, playerY - 2);
+    ctx.lineTo(playerX + 13 - runCycle, playerY + 13);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f3f1eb';
+    ctx.font = '900 20px Arial';
+    ctx.fillText(`DISTANCE ${Math.floor(score)} m`, 18, 30);
+    ctx.font = '700 13px Arial';
+    ctx.fillText('A/D OR ←/→ DODGE   ·   SPACE / ↑ JUMP   ·   ESC EXIT', 18, canvas.height - 10);
+  }
+
+  lane = 0;
+  jump = 0;
+  jumpVelocity = 0;
+  obstacles = [];
+  distance = 0;
+  score = 0;
+  running = false;
+  gameOver = false;
+  prompt = overlay('<h2>NEON RUNNER 3D</h2><p>Dodge the neon blocks and jump to survive.</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>');
+  prompt.querySelector('button').onclick = start;
+  draw();
+
+  window.addEventListener('keydown', keyDown);
+  return () => {
+    running = false;
+    cancelAnimationFrame(frame);
+    window.removeEventListener('keydown', keyDown);
     prompt?.remove();
   };
 }
