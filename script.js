@@ -438,7 +438,7 @@ function runnerGame() {
     obstacles.forEach(obstacle => { obstacle.distance -= speed * dt; });
     obstacles = obstacles.filter(obstacle => obstacle.distance > -4);
     if (distance < stageLength - farDistance &&
-        (!obstacles.length || obstacles[obstacles.length - 1].distance < 45)) {
+        (!obstacles.length || obstacles[0].distance < 45)) {
       obstacles.push({
         lane: Math.floor(Math.random() * 3) - 1,
         distance: farDistance,
