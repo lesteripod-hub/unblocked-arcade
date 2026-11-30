@@ -8,6 +8,9 @@ document.querySelectorAll('.game-card').forEach(card => {
 });
 
 document.getElementById('backButton').addEventListener('click', closeGame);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && modal.classList.contains('open')) closeGame();
+});
 modal.addEventListener('click', e => { if (e.target === modal) closeGame(); });
 document.getElementById('searchInput').addEventListener('input', e => {
   const q = e.target.value.toLowerCase();
