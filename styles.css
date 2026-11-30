@@ -172,7 +172,9 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .back, .icon-button { height:100%; border:0; background:none; font-weight:900; cursor:pointer; }
 .back { border-right:2px solid var(--ink); } .icon-button { border-left:2px solid var(--ink); font-size:26px; }
 .game-stage { height:calc(100% - 70px); display:grid; place-items:center; position:relative; }
+.game-stage.tiny-world-stage { grid-template: minmax(0,1fr) / minmax(0,1fr); min-height:0; overflow:hidden; }
 .game-stage canvas { max-width:94%; max-height:94%; border:3px solid var(--ink); background:#171722; image-rendering: pixelated; }
+.game-stage canvas.tiny-world-canvas { image-rendering:auto; cursor:crosshair; }
 .memory-board { display:grid; grid-template-columns:repeat(4, min(100px, 17vw)); gap:10px; }
 .memory-tile { aspect-ratio:1; border:3px solid var(--ink); border-radius:12px; background:#fff; font-size:34px; cursor:pointer; box-shadow:5px 5px 0 var(--ink); }
 .memory-tile.flipped, .memory-tile.matched { background:var(--lime); }
