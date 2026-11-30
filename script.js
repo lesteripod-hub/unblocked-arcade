@@ -371,28 +371,39 @@ function pulseGame() {
 }
 
 function tinyBlocksGame() {
+  stage.classList.add('tiny-world-stage');
   const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
   canvas.height = 384;
+  canvas.classList.add('tiny-world-canvas');
 
-  const tile = 32, columns = 64, rows = 12;
+  const width = 24, depth = 24, maxHeight = 10;
   const blockNames = ['Grass', 'Dirt', 'Stone'];
-  const world = Array.from({length: rows}, () => Array(columns).fill(null));
+  const palette = [
+    {top: '#9bdf68', x: '#568d43', z: '#70bd53'},
+    {top: '#b98352', x: '#75482f', z: '#95613b'},
+    {top: '#c2cbd0', x: '#77828a', z: '#98a3aa'}
+  ];
+  const world = Array.from({length: depth}, () =>
+    Array.from({length: width}, () => Array(maxHeight).fill(null)));
   const keys = new Set();
-  let selectedBlock = 0, player, cameraX = 0, running = false, frame;
-  let lastTime = 0, placed = 0, removed = 0, prompt;
+  const hitFaces = [];
+  let selectedBlock = 0, running = false, frame, lastTime = 0;
+  let placed = 0, removed = 0, prompt, cameraYaw = Math.PI / 4;
+  const player = {x: 12.5, z: 12.5, ground: 1, jump: 0, jumpVelocity: 0};
 
-  function surfaceAt(x) {
-    return 7 + Math.floor(Math.sin(x * 0.29) * 1.1 + Math.cos(x * 0.14) * 0.7);
+  function surfaceAt(x, z) {
+    return 1 + Math.floor((Math.sin(x * 0.48) + Math.cos(z * 0.39) + 2) / 2);
   }
 
-  for (let x = 0; x < columns; x++) {
-    const surface = surfaceAt(x);
-    for (let y = surface; y < rows; y++) {
-      world[y][x] = y === surface ? 0 : y < surface + 3 ? 1 : 2;
+  for (let z = 0; z < depth; z++) {
+    for (let x = 0; x < width; x++) {
+      const surface = surfaceAt(x, z);
+      for (let y = 0; y < surface; y++) {
+        world[z][x][y] = y === surface - 1 ? 0 : y === surface - 2 ? 1 : 2;
+      }
     }
   }
-
-  player = {x: 4 * tile, y: surfaceAt(4) * tile - 28, width: 22, height: 28, vx: 0, vy: 0, grounded: true};
+  player.ground = surfaceAt(Math.floor(player.x), Math.floor(player.z));
 
   const toolbar = document.createElement('div');
   toolbar.className = 'block-toolbar';
@@ -423,18 +434,103 @@ function tinyBlocksGame() {
     });
   }
 
-  function isSolidAt(x, y) {
-    const col = Math.floor(x / tile), row = Math.floor(y / tile);
-    if (col < 0 || col >= columns || row >= rows) return true;
-    return row >= 0 && world[row][col] !== null;
+  function getBlock(x, y, z) {
+    if (x < 0 || x >= width || z < 0 || z >= depth || y < 0 || y >= maxHeight) return null;
+    return world[z][x][y];
   }
 
-  function overlapsWorld(x, y) {
-    const inset = 2;
-    return isSolidAt(x + inset, y + inset) ||
-      isSolidAt(x + player.width - inset, y + inset) ||
-      isSolidAt(x + inset, y + player.height - inset) ||
-      isSolidAt(x + player.width - inset, y + player.height - inset);
+  function groundAt(x, z) {
+    const column = world[z][x];
+    for (let y = maxHeight - 1; y >= 0; y--) {
+      if (column[y] !== null) return y + 1;
+    }
+    return 0;
+  }
+
+  function project(x, z, y) {
+    const dx = x - player.x, dz = z - player.z;
+    const side = dx * Math.cos(cameraYaw) - dz * Math.sin(cameraYaw);
+    const near = dx * Math.sin(cameraYaw) + dz * Math.cos(cameraYaw);
+    return {
+      x: canvas.width / 2 + side * 22,
+      y: canvas.height * 0.55 + near * 11 - y * 27
+    };
+  }
+
+  function drawFace(points, color, block, normal) {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(24, 39, 43, .32)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    hitFaces.push({points, block, normal});
+  }
+
+  function drawVoxel(x, y, z, type) {
+    const colors = palette[type];
+    const xDirection = Math.sin(cameraYaw) >= 0 ? 1 : -1;
+    const zDirection = Math.cos(cameraYaw) >= 0 ? 1 : -1;
+    const xEdge = xDirection > 0 ? x + 1 : x;
+    const zEdge = zDirection > 0 ? z + 1 : z;
+    const bottom = y, top = y + 1;
+
+    if (getBlock(x + xDirection, y, z) === null) {
+      drawFace([
+        project(xEdge, z, bottom), project(xEdge, z + 1, bottom),
+        project(xEdge, z + 1, top), project(xEdge, z, top)
+      ], colors.x, {x, y, z}, {x: xDirection, y: 0, z: 0});
+    }
+    if (getBlock(x, y, z + zDirection) === null) {
+      drawFace([
+        project(x, zEdge, bottom), project(x + 1, zEdge, bottom),
+        project(x + 1, zEdge, top), project(x, zEdge, top)
+      ], colors.z, {x, y, z}, {x: 0, y: 0, z: zDirection});
+    }
+    if (getBlock(x, top, z) === null) {
+      drawFace([
+        project(x, z, top), project(x + 1, z, top),
+        project(x + 1, z + 1, top), project(x, z + 1, top)
+      ], colors.top, {x, y, z}, {x: 0, y: 1, z: 0});
+    }
+  }
+
+  function drawAvatarBox(x, z, y, size, height, colors) {
+    const x0 = x - size / 2, x1 = x + size / 2;
+    const z0 = z - size / 2, z1 = z + size / 2;
+    const y1 = y + height;
+    const frontX = Math.sin(cameraYaw) >= 0 ? x1 : x0;
+    const frontZ = Math.cos(cameraYaw) >= 0 ? z1 : z0;
+    const px = [
+      project(frontX, z0, y), project(frontX, z1, y),
+      project(frontX, z1, y1), project(frontX, z0, y1)
+    ];
+    const pz = [
+      project(x0, frontZ, y), project(x1, frontZ, y),
+      project(x1, frontZ, y1), project(x0, frontZ, y1)
+    ];
+    [px, pz].forEach((face, index) => {
+      ctx.beginPath();
+      ctx.moveTo(face[0].x, face[0].y);
+      face.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+      ctx.closePath();
+      ctx.fillStyle = colors[index];
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(24, 39, 43, .35)';
+      ctx.stroke();
+    });
+    const top = [project(x0, z0, y1), project(x1, z0, y1), project(x1, z1, y1), project(x0, z1, y1)];
+    ctx.beginPath();
+    ctx.moveTo(top[0].x, top[0].y);
+    top.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.closePath();
+    ctx.fillStyle = colors[2];
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(24, 39, 43, .35)';
+    ctx.stroke();
   }
 
   function start() {
@@ -447,15 +543,19 @@ function tinyBlocksGame() {
   }
 
   function keyDown(e) {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) e.preventDefault();
+    if (!running) return;
     if (e.code === 'Digit1') selectBlock(0);
     if (e.code === 'Digit2') selectBlock(1);
     if (e.code === 'Digit3') selectBlock(2);
-    if (e.code === 'Space' && player.grounded && running) {
-      player.vy = -390;
-      player.grounded = false;
+    if (e.code === 'KeyQ' && !e.repeat) cameraYaw -= Math.PI / 4;
+    if (e.code === 'KeyE' && !e.repeat) cameraYaw += Math.PI / 4;
+    if (e.code === 'Space' && !e.repeat && player.jump === 0) {
+      player.jumpVelocity = 7.5;
     }
-    keys.add(e.code);
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+      keys.add(e.code);
+    }
   }
 
   function keyUp(e) {
@@ -470,33 +570,39 @@ function tinyBlocksGame() {
     if (!running) return;
     e.preventDefault();
     const bounds = canvas.getBoundingClientRect();
-    const worldX = (e.clientX - bounds.left) * canvas.width / bounds.width + cameraX;
-    const worldY = (e.clientY - bounds.top) * canvas.height / bounds.height;
-    const col = Math.floor(worldX / tile), row = Math.floor(worldY / tile);
-    if (col < 0 || col >= columns || row < 0 || row >= rows) return;
+    const point = {
+      x: (e.clientX - bounds.left) * canvas.width / bounds.width,
+      y: (e.clientY - bounds.top) * canvas.height / bounds.height
+    };
+    const hit = hitFaces.slice().reverse().find(face => pointInPolygon(point, face.points));
+    if (!hit) return;
 
-    const blockCenterX = col * tile + tile / 2;
-    const blockCenterY = row * tile + tile / 2;
-    if (Math.hypot(blockCenterX - (player.x + player.width / 2), blockCenterY - (player.y + player.height / 2)) > tile * 5) return;
-
+    const {x, y, z} = hit.block;
     if (e.button === 2) {
-      if (world[row][col] !== null) {
-        world[row][col] = null;
-        removed++;
-        updateStatus();
-      }
-    } else if (world[row][col] === null) {
-      const intersectsPlayer = col * tile < player.x + player.width &&
-        (col + 1) * tile > player.x &&
-        row * tile < player.y + player.height &&
-        (row + 1) * tile > player.y;
-      if (!intersectsPlayer) {
-        world[row][col] = selectedBlock;
-        placed++;
-        updateStatus();
-      }
+      world[z][x][y] = null;
+      removed++;
+    } else {
+      const target = {x: x + hit.normal.x, y: y + hit.normal.y, z: z + hit.normal.z};
+      if (target.x < 0 || target.x >= width || target.z < 0 || target.z >= depth ||
+          target.y < 0 || target.y >= maxHeight || getBlock(target.x, target.y, target.z) !== null) return;
+      const playerCellX = Math.floor(player.x), playerCellZ = Math.floor(player.z);
+      if (target.x === playerCellX && target.z === playerCellZ &&
+          target.y <= groundAt(playerCellX, playerCellZ)) return;
+      world[target.z][target.x][target.y] = selectedBlock;
+      placed++;
     }
+    updateStatus();
     draw();
+  }
+
+  function pointInPolygon(point, polygon) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const a = polygon[i], b = polygon[j];
+      if ((a.y > point.y) !== (b.y > point.y) &&
+          point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
   }
 
   function loop(now) {
@@ -505,85 +611,61 @@ function tinyBlocksGame() {
     lastTime = now;
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
-    player.vx = (right ? 180 : 0) - (left ? 180 : 0);
-
-    const moveX = player.vx * dt;
-    player.x = Math.max(0, Math.min(columns * tile - player.width, player.x + moveX));
-    if (overlapsWorld(player.x, player.y)) player.x -= moveX;
-
-    player.vy = Math.min(player.vy + 1050 * dt, 520);
-    const moveY = player.vy * dt;
-    player.y += moveY;
-    player.grounded = false;
-    if (overlapsWorld(player.x, player.y)) {
-      player.y -= moveY;
-      if (moveY > 0) player.grounded = true;
-      player.vy = 0;
+    const forward = keys.has('ArrowUp') || keys.has('KeyW');
+    const backward = keys.has('ArrowDown') || keys.has('KeyS');
+    const speed = 4 * dt;
+    player.x = Math.max(0.5, Math.min(width - 0.5, player.x + (right - left) * speed));
+    player.z = Math.max(0.5, Math.min(depth - 0.5, player.z + (backward - forward) * speed));
+    player.ground = groundAt(Math.floor(player.x), Math.floor(player.z));
+    if (player.jump > 0 || player.jumpVelocity > 0) {
+      player.jumpVelocity -= 20 * dt;
+      player.jump = Math.max(0, player.jump + player.jumpVelocity * dt);
+      if (player.jump === 0) player.jumpVelocity = 0;
     }
-
-    cameraX = Math.max(0, Math.min(columns * tile - canvas.width, player.x - canvas.width / 2));
     draw();
     frame = requestAnimationFrame(loop);
   }
 
-  function drawBlock(col, row, type) {
-    const x = col * tile - cameraX, y = row * tile;
-    const colors = [['#70bd53', '#51863e'], ['#9a6540', '#75462e'], ['#9aa3a8', '#717a80']];
-    const [base, detail] = colors[type];
-    ctx.fillStyle = base;
-    ctx.fillRect(x, y, tile, tile);
-    if (type === 0) {
-      ctx.fillStyle = '#9bdf68';
-      ctx.fillRect(x, y, tile, 8);
-    }
-    ctx.fillStyle = detail;
-    ctx.fillRect(x + 5 + (col * 7 % 14), y + 14 + (row * 5 % 10), 5, 4);
-    ctx.strokeStyle = 'rgba(25, 38, 42, .28)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, tile - 1, tile - 1);
-  }
-
   function draw() {
-    ctx.fillStyle = '#8ed6f2';
+    hitFaces.length = 0;
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, '#78c8ee');
+    sky.addColorStop(1, '#d6f1fa');
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#fff2a6';
     ctx.beginPath();
-    ctx.arc(535, 58, 25, 0, Math.PI * 2);
+    ctx.arc(535, 56, 23, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#79b98d';
-    ctx.beginPath();
-    ctx.moveTo(0, 245);
-    for (let x = 0; x <= canvas.width; x += 16) {
-      ctx.lineTo(x, 220 + Math.sin((x + cameraX * 0.25) * 0.014) * 18);
-    }
-    ctx.lineTo(canvas.width, 384);
-    ctx.lineTo(0, 384);
-    ctx.fill();
-
-    const firstCol = Math.max(0, Math.floor(cameraX / tile));
-    const lastCol = Math.min(columns - 1, firstCol + Math.ceil(canvas.width / tile) + 1);
-    for (let row = 0; row < rows; row++) {
-      for (let col = firstCol; col <= lastCol; col++) {
-        if (world[row][col] !== null) drawBlock(col, row, world[row][col]);
+    const blocks = [];
+    for (let z = 0; z < depth; z++) {
+      for (let x = 0; x < width; x++) {
+        for (let y = 0; y < maxHeight; y++) {
+          const type = getBlock(x, y, z);
+          if (type === null) continue;
+          const dx = x + 0.5 - player.x, dz = z + 0.5 - player.z;
+          const near = dx * Math.sin(cameraYaw) + dz * Math.cos(cameraYaw);
+          const screen = project(x + 0.5, z + 0.5, y + 1);
+          if (screen.x < -70 || screen.x > canvas.width + 70 ||
+              screen.y < -70 || screen.y > canvas.height + 70) continue;
+          blocks.push({x, y, z, type, near});
+        }
       }
     }
+    blocks.sort((a, b) => a.near - b.near || a.y - b.y);
+    blocks.forEach(block => drawVoxel(block.x, block.y, block.z, block.type));
 
-    const avatarX = player.x - cameraX;
-    ctx.fillStyle = '#263d57';
-    ctx.fillRect(avatarX + 2, player.y + 16, 8, 12);
-    ctx.fillRect(avatarX + 13, player.y + 16, 8, 12);
-    ctx.fillStyle = '#f28a58';
-    ctx.fillRect(avatarX + 1, player.y + 10, 20, 12);
-    ctx.fillStyle = '#45b9b2';
-    ctx.fillRect(avatarX + 3, player.y, 16, 14);
+    const feet = player.ground + player.jump;
+    drawAvatarBox(player.x, player.z, feet, 0.52, 0.62, ['#326b78', '#45b9b2', '#62d1cc']);
+    drawAvatarBox(player.x, player.z, feet + 0.62, 0.38, 0.34, ['#b86848', '#f28a58', '#ffc08d']);
+    const center = project(player.x, player.z, feet + 1.12);
     ctx.fillStyle = '#17232c';
-    ctx.fillRect(avatarX + 7, player.y + 5, 3, 3);
-    ctx.fillRect(avatarX + 14, player.y + 5, 3, 3);
-
+    ctx.fillRect(center.x - 5, center.y + 3, 3, 3);
+    ctx.fillRect(center.x + 2, center.y + 3, 3, 3);
     ctx.fillStyle = '#17232c';
     ctx.font = '900 15px Arial';
-    ctx.fillText(`BUILT ${placed}  •  BROKEN ${removed}`, 14, canvas.height - 14);
+    ctx.fillText(`BUILT ${placed}  ·  BROKEN ${removed}`, 14, canvas.height - 14);
   }
 
   canvas.addEventListener('pointerdown', pointerDown);
@@ -591,7 +673,7 @@ function tinyBlocksGame() {
   window.addEventListener('keydown', keyDown);
   window.addEventListener('keyup', keyUp);
   updateStatus();
-  prompt = overlay('<h2>TINY BLOCKS</h2><p>Explore and build your own little world.</p><button>START BUILDING</button>');
+  prompt = overlay('<h2>TINY BLOCKS 3D</h2><p>Build and explore a tiny voxel world.</p><p>WASD move · Space jump · Q/E turn</p><p>Click build · Right-click break</p><button>START BUILDING</button>');
   prompt.querySelector('button').onclick = start;
   draw();
 
@@ -604,6 +686,7 @@ function tinyBlocksGame() {
     window.removeEventListener('keyup', keyUp);
     toolbar.remove();
     prompt?.remove();
+    stage.classList.remove('tiny-world-stage');
   };
 }
 
