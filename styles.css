@@ -151,6 +151,27 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   border-left:22px solid transparent; border-right:22px solid transparent;
   border-bottom:42px solid var(--orange); filter:drop-shadow(0 0 4px var(--orange));
 }
+.runner-art { background:linear-gradient(#171722, #34305c 64%, #15151f); }
+.runner-track {
+  position:absolute; left:32%; right:32%; top:26%; bottom:-14%;
+  background:#24243a; border-left:3px solid var(--cyan); border-right:3px solid var(--cyan);
+  clip-path:polygon(43% 0, 57% 0, 100% 100%, 0 100%);
+}
+.runner-track:after {
+  content:""; position:absolute; left:49%; top:0; bottom:0; width:3px;
+  background:repeating-linear-gradient(to bottom, white 0 12px, transparent 12px 25px);
+}
+.runner-obstacle {
+  position:absolute; left:59%; top:40%; width:34px; height:34px;
+  background:var(--orange); border:2px solid white; transform:skewY(-12deg) rotate(18deg);
+  box-shadow:7px 7px 0 #ad4031;
+}
+.runner-player {
+  position:absolute; left:43%; bottom:23%; width:30px; height:45px;
+  background:linear-gradient(#ffb58a 0 28%, var(--lime) 28% 72%, #59d8dc 72%);
+  border:2px solid var(--ink); transform:skewY(-8deg);
+  box-shadow:8px 7px 0 rgba(0,0,0,.4);
+}
 .tiny-blocks-art { background:linear-gradient(#8ed6f2 0 62%, #d9f0c3 62%); }
 .tiny-sun { position:absolute; top:24px; right:30%; width:42px; height:42px; border-radius:50%; background:#fff2a6; }
 .tiny-hill {
@@ -177,6 +198,7 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .game-stage.tiny-world-stage { grid-template: minmax(0,1fr) / minmax(0,1fr); min-height:0; overflow:hidden; }
 .game-stage canvas { max-width:94%; max-height:94%; border:3px solid var(--ink); background:#171722; image-rendering: pixelated; }
 .game-stage canvas.tiny-world-canvas { image-rendering:auto; cursor:crosshair; }
+.game-stage canvas.runner-canvas { image-rendering:auto; }
 .memory-board { display:grid; grid-template-columns:repeat(4, min(100px, 17vw)); gap:10px; }
 .memory-tile { aspect-ratio:1; border:3px solid var(--ink); border-radius:12px; background:#fff; font-size:34px; cursor:pointer; box-shadow:5px 5px 0 var(--ink); }
 .memory-tile.flipped, .memory-tile.matched { background:var(--lime); }
