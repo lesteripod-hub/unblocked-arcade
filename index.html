@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UNBLOCKED — Arcade</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="noise"></div>
+  <header>
+    <a class="brand" href="#" aria-label="Unblocked home">
+      <span class="brand-mark">U</span>
+      <span>UNBLOCKED</span>
+    </a>
+    <nav aria-label="Main navigation">
+      <button class="nav-link active" data-view="games">GAMES</button>
+      <button class="nav-link" data-view="favorites">FAVORITES</button>
+    </nav>
+    <label class="search">
+      <span aria-hidden="true">⌕</span>
+      <input id="searchInput" type="search" placeholder="Search games" autocomplete="off">
+    </label>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">FREE TO PLAY</p>
+        <h1>PLAY ANYTIME.<br><em>NO LIMITS.</em></h1>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="orb orb-a"></div>
+        <div class="orb orb-b"></div>
+        <div class="orb orb-c"></div>
+        <div class="wireframe"></div>
+      </div>
+    </section>
+
+    <section class="game-grid" id="gameGrid" aria-label="Games">
+      <article class="game-card featured" data-game="snake" data-title="Neon Snake">
+        <div class="card-visual snake-art">
+          <span class="snake-eye eye-a"></span><span class="snake-eye eye-b"></span>
+          <span class="snake-dot dot-a"></span><span class="snake-dot dot-b"></span>
+        </div>
+        <button class="card-info" aria-label="Play Neon Snake">
+          <span><strong>NEON SNAKE</strong><small>Arcade / Classic</small></span>
+          <span class="play">▶</span>
+        </button>
+      </article>
+
+      <article class="game-card" data-game="tetris" data-title="Block Drop">
+        <div class="card-visual blocks-art">
+          <i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <button class="card-info" aria-label="Play Block Drop">
+          <span><strong>BLOCK DROP</strong><small>Puzzle / Fast</small></span>
+          <span class="play">▶</span>
+        </button>
+      </article>
+
+      <article class="game-card" data-game="memory" data-title="Memory Grid">
+        <div class="card-visual memory-art">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <button class="card-info" aria-label="Play Memory Grid">
+          <span><strong>MEMORY GRID</strong><small>Puzzle / Casual</small></span>
+          <span class="play">▶</span>
+        </button>
+      </article>
+
+      <article class="game-card" data-game="pong" data-title="Pong Duel">
+        <div class="card-visual pong-art">
+          <span class="paddle paddle-a"></span><span class="ball"></span><span class="paddle paddle-b"></span>
+        </div>
+        <button class="card-info" aria-label="Play Pong Duel">
+          <span><strong>PONG DUEL</strong><small>Sports / 2D</small></span>
+          <span class="play">▶</span>
+        </button>
+      </article>
+
+      <article class="game-card" data-game="cars" data-title="Night Rush">
+        <div class="card-visual cars-art">
+          <span class="road-line line-a"></span>
+          <span class="road-line line-b"></span>
+          <span class="car enemy-car"></span>
+          <span class="car player-car"></span>
+        </div>
+        <button class="card-info" aria-label="Play Night Rush">
+          <span><strong>NIGHT RUSH</strong><small>Racing / Dodge</small></span>
+          <span class="play">▶</span>
+        </button>
+      </article>
+    </section>
+  </main>
+
+  <div class="modal" id="gameModal" aria-hidden="true">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <button class="back" id="backButton">← BACK</button>
+        <h2 id="gameTitle">NEON SNAKE</h2>
+        <button class="icon-button" id="favoriteButton" aria-label="Add favorite">♡</button>
+      </div>
+      <div class="game-stage" id="gameStage"></div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
