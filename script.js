@@ -118,88 +118,321 @@ function snakeGame() {
 }
 
 function carsGame() {
-  const canvas = makeCanvas(600), ctx = canvas.getContext('2d');
-  const lanes = [170, 275, 380, 485];
-  let lane = 1, enemies = [], score = 0, speed = 5, timer, ended = false;
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  canvas.className = 'cars-canvas';
+  stage.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  const hud = document.createElement('div');
+  hud.className = 'cars-hud';
+  stage.appendChild(hud);
+  const keys = new Set();
+  const trafficColors = ['#ff7043', '#7c5cff', '#59d8dc', '#f4c95d'];
+  let traffic = [];
+  let playerOffset = 0;
+  let speed = 0.78;
+  let score = 0;
+  let roadTravel = 0;
+  let spawnTimer = 1;
+  let lastTime = 0;
+  let animationTime = 0;
+  let frame = 0;
+  let ended = false;
+  let restartButton;
 
-  function spawn() {
-    const used = new Set(enemies.filter(car => car.y < 180).map(car => car.lane));
-    let available = lanes.map((_, i) => i).filter(i => !used.has(i));
-    if (!available.length) available = lanes.map((_, i) => i);
-    const index = available[Math.floor(Math.random() * available.length)];
-    enemies.push({ lane: index, y: -100, color: ['#ff7043', '#7c5cff', '#59d8dc'][Math.floor(Math.random() * 3)] });
+  function spawnTraffic(progress, reserved = [], preferredOffset) {
+    const choices = [-0.66, -0.22, 0.22, 0.66].filter(offset =>
+      !reserved.some(car => car.progress < progress + 0.16 && Math.abs(car.offset - offset) < 0.15)
+    );
+    if (!choices.length) return;
+    const offset = choices.includes(preferredOffset)
+      ? preferredOffset
+      : choices[Math.floor(Math.random() * choices.length)];
+    traffic.push({offset, progress, color: trafficColors[Math.floor(Math.random() * trafficColors.length)]});
   }
 
-  function key(e) {
-    if (!['ArrowLeft', 'a', 'A', 'ArrowRight', 'd', 'D'].includes(e.key)) return;
-    e.preventDefault();
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') lane = Math.max(0, lane - 1);
-    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') lane = Math.min(lanes.length - 1, lane + 1);
+  function keyDown(event) {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(event.code)) return;
+    event.preventDefault();
+    keys.add(event.code);
   }
+
+  function keyUp(event) { keys.delete(event.code); }
+  function clearInputs() { keys.clear(); }
 
   function reset() {
-    lane = 1; enemies = []; score = 0; speed = 5; ended = false;
-    clearInterval(timer); timer = setInterval(loop, 16); draw();
+    traffic = [];
+    playerOffset = 0;
+    speed = 0.78;
+    score = 0;
+    roadTravel = 0;
+    spawnTimer = 1;
+    lastTime = 0;
+    ended = false;
+    keys.clear();
+    restartButton?.remove();
+    restartButton = null;
+    spawnTraffic(0.35, [], -0.66);
+    spawnTraffic(0.66, traffic, 0.66);
+    draw();
+    frame = requestAnimationFrame(loop);
   }
 
-  function loop() {
-    if (ended) return;
-    if (Math.random() < 0.018) spawn();
-    enemies.forEach(car => car.y += speed);
-    enemies = enemies.filter(car => {
-      if (car.y > 620) { score += 10; speed = Math.min(11, 5 + score / 250); return false; }
-      return true;
-    });
+  function loop(now) {
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.04);
+    lastTime = now;
+    animationTime += dt;
+    if (!ended) {
+      const steering = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
+        (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+      const accelerating = keys.has('ArrowUp') || keys.has('KeyW');
+      const braking = keys.has('ArrowDown') || keys.has('KeyS');
+      speed += (accelerating ? 0.65 : braking ? -0.95 : -0.08) * dt;
+      speed = Math.max(0.38, Math.min(1.6, speed));
+      playerOffset = Math.max(-0.74, Math.min(0.74, playerOffset + steering * dt * (0.72 + speed * 0.35)));
+      roadTravel += speed * dt;
+      score += speed * dt * 12;
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnTraffic(0.04, traffic);
+        spawnTimer = Math.max(0.62, 1.35 - speed * 0.35) + Math.random() * 0.5;
+      }
 
-    const playerY = 470;
-    const hit = enemies.some(car => car.lane === lane && car.y + 80 > playerY && car.y < playerY + 100);
-    if (hit) {
-      ended = true;
-      clearInterval(timer);
-      const o = overlay(`<h2>CRASH!</h2><p>Score: ${score}</p><button>RACE AGAIN</button>`);
-      o.querySelector('button').onclick = () => { o.remove(); reset(); };
+      traffic.forEach(car => { car.progress += speed * dt * 0.16; });
+      if (traffic.some(car => car.progress > 0.84 && car.progress < 0.99 &&
+          Math.abs(car.offset - playerOffset) < 0.23)) {
+        endRace();
+      }
+      traffic = traffic.filter(car => {
+        if (car.progress > 1.12) {
+          score += 50;
+          return false;
+        }
+        return car.progress < 1.16;
+      });
     }
     draw();
+    if (!ended) frame = requestAnimationFrame(loop);
+  }
+
+  function endRace() {
+    ended = true;
+    restartButton = document.createElement('button');
+    restartButton.className = 'cars-restart';
+    restartButton.textContent = 'RACE AGAIN';
+    restartButton.addEventListener('click', reset);
+    stage.appendChild(restartButton);
+  }
+
+  function roadCenter(progress) {
+    return 400 + Math.sin(roadTravel * 0.32 + progress * 2.1) * progress * 34;
+  }
+
+  function roadHalfWidth(progress) {
+    return 75 + progress * 285;
+  }
+
+  function screenY(progress) {
+    return 145 + Math.pow(progress, 1.8) * 355;
   }
 
   function draw() {
-    ctx.fillStyle = '#171722';
-    ctx.fillRect(0, 0, 600, 600);
-    ctx.fillStyle = '#34343d';
-    ctx.fillRect(100, 0, 400, 600);
-    ctx.fillStyle = '#b7ff32';
-    ctx.fillRect(92, 0, 8, 600);
-    ctx.fillRect(500, 0, 8, 600);
+    const sky = ctx.createLinearGradient(0, 0, 0, 220);
+    sky.addColorStop(0, '#16213b');
+    sky.addColorStop(0.65, '#657d9c');
+    sky.addColorStop(1, '#f2a76e');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(255,215,149,.9)';
+    ctx.beginPath();
+    ctx.arc(610, 115, 34, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.fillStyle = '#f3f1eb';
-    for (let y = -40 + (score * 2 % 100); y < 600; y += 100) {
-      for (let x = 205, i = 0; i < 3; x += 105, i++) ctx.fillRect(x, y, 6, 48);
+    ctx.fillStyle = '#364756';
+    ctx.beginPath();
+    ctx.moveTo(0, 185); ctx.lineTo(110, 125); ctx.lineTo(205, 180);
+    ctx.lineTo(340, 112); ctx.lineTo(470, 185); ctx.lineTo(605, 130);
+    ctx.lineTo(800, 190); ctx.lineTo(800, 500); ctx.lineTo(0, 500);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#526844';
+    ctx.fillRect(0, 185, 800, 315);
+
+    const horizon = 145;
+    const topCenter = roadCenter(0);
+    const bottomCenter = roadCenter(1);
+    const road = [
+      [topCenter - roadHalfWidth(0), horizon], [topCenter + roadHalfWidth(0), horizon],
+      [bottomCenter + roadHalfWidth(1), 500], [bottomCenter - roadHalfWidth(1), 500]
+    ];
+    ctx.fillStyle = '#333a46';
+    ctx.beginPath(); ctx.moveTo(road[0][0], road[0][1]);
+    road.slice(1).forEach(point => ctx.lineTo(point[0], point[1]));
+    ctx.closePath(); ctx.fill();
+
+    ctx.strokeStyle = '#e7e4d8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(topCenter - roadHalfWidth(0), horizon);
+    ctx.lineTo(bottomCenter - roadHalfWidth(1), 500);
+    ctx.moveTo(topCenter + roadHalfWidth(0), horizon);
+    ctx.lineTo(bottomCenter + roadHalfWidth(1), 500);
+    ctx.stroke();
+
+    for (let stripe = 0; stripe < 14; stripe++) {
+      const progress = (stripe / 14 + (roadTravel * 0.22 % 1)) % 1;
+      const next = Math.min(1, progress + 0.035 + progress * 0.035);
+      const y1 = screenY(progress);
+      const y2 = screenY(next);
+      const center1 = roadCenter(progress);
+      const center2 = roadCenter(next);
+      const half1 = roadHalfWidth(progress);
+      const half2 = roadHalfWidth(next);
+      const alternate = Math.floor(progress * 28) % 2 === 0;
+      ctx.fillStyle = alternate ? '#f5f0d8' : '#db604d';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(center1 + side * (half1 + 1), y1);
+        ctx.lineTo(center1 + side * (half1 + 1 + 7 * progress), y1);
+        ctx.lineTo(center2 + side * (half2 + 1 + 7 * next), y2);
+        ctx.lineTo(center2 + side * (half2 + 1), y2);
+        ctx.closePath(); ctx.fill();
+      }
     }
 
-    enemies.forEach(car => drawCar(lanes[car.lane], car.y, car.color));
-    drawCar(lanes[lane], 470, '#b7ff32');
+    for (let divider = 1; divider < 4; divider++) {
+      for (let marker = 0; marker < 12; marker++) {
+        const progress = (marker / 12 + (roadTravel * 0.22 % 1)) % 1;
+        if (Math.floor((marker + roadTravel * 2.6) % 2) !== 0) continue;
+        const y = screenY(progress);
+        const width = 2 + progress * 5;
+        const x = roadCenter(progress) + (divider / 4 * 2 - 1) * roadHalfWidth(progress);
+        ctx.fillStyle = '#efeddf';
+        ctx.fillRect(x - width / 2, y, width, 8 + progress * 34);
+      }
+    }
 
-    ctx.fillStyle = '#f3f1eb';
-    ctx.font = '900 20px Arial';
-    ctx.fillText('SCORE ' + score, 118, 35);
+    drawRoadside();
+    traffic.slice().sort((a, b) => a.progress - b.progress).forEach(car => {
+      const y = screenY(car.progress);
+      const x = roadCenter(car.progress) + car.offset * roadHalfWidth(car.progress);
+      drawCar(x, y, 0.24 + car.progress * 1.05, car.color, false);
+    });
+
+    const playerProgress = 0.88;
+    const playerY = screenY(playerProgress);
+    const playerX = roadCenter(playerProgress) + playerOffset * roadHalfWidth(playerProgress);
+    drawCar(playerX, playerY, 0.28 + playerProgress * 1.05, '#b7ff32', true);
+    drawHud();
   }
 
-  function drawCar(x, y, color) {
-    ctx.fillStyle = '#111116';
-    ctx.fillRect(x - 28, y - 3, 56, 106);
+  function drawRoadside() {
+    for (let i = 0; i < 9; i++) {
+      const progress = (i / 9 + (roadTravel * 0.11 % 1)) % 1;
+      const y = screenY(progress);
+      const scale = 0.22 + progress * 1.15;
+      const center = roadCenter(progress);
+      const edge = roadHalfWidth(progress);
+      for (const side of [-1, 1]) {
+        const x = center + side * (edge + 22 * scale);
+        const trunkWidth = Math.max(2, 5 * scale);
+        const trunkHeight = 24 * scale;
+        ctx.fillStyle = '#49382b';
+        ctx.fillRect(x - trunkWidth / 2, y - trunkHeight, trunkWidth, trunkHeight);
+        ctx.fillStyle = i % 2 ? '#183d35' : '#245344';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 64 * scale);
+        ctx.lineTo(x - 20 * scale, y - 16 * scale);
+        ctx.lineTo(x + 20 * scale, y - 16 * scale);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x, y - 48 * scale);
+        ctx.lineTo(x - 25 * scale, y - 5 * scale);
+        ctx.lineTo(x + 25 * scale, y - 5 * scale);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  }
+
+  function drawCar(x, bottom, scale, color, isPlayer) {
+    const width = (isPlayer ? 54 : 43) * scale;
+    const height = (isPlayer ? 67 : 55) * scale;
+    const top = bottom - height;
+    ctx.fillStyle = 'rgba(0,0,0,.4)';
+    ctx.beginPath();
+    ctx.ellipse(x, bottom + 2 * scale, width * 0.64, 8 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#11151a';
+    ctx.beginPath();
+    ctx.moveTo(x - width * 0.5, bottom - 8 * scale);
+    ctx.lineTo(x - width * 0.42, top + height * 0.32);
+    ctx.lineTo(x - width * 0.25, top + height * 0.12);
+    ctx.lineTo(x + width * 0.25, top + height * 0.12);
+    ctx.lineTo(x + width * 0.42, top + height * 0.32);
+    ctx.lineTo(x + width * 0.5, bottom - 8 * scale);
+    ctx.closePath(); ctx.fill();
+
     ctx.fillStyle = color;
-    ctx.fillRect(x - 25, y, 50, 100);
-    ctx.fillStyle = '#25252d';
-    ctx.fillRect(x - 19, y + 18, 38, 31);
-    ctx.fillStyle = '#fff45c';
-    ctx.fillRect(x - 20, y + 82, 12, 8);
-    ctx.fillRect(x + 8, y + 82, 12, 8);
+    ctx.beginPath();
+    ctx.moveTo(x - width * 0.43, bottom - 8 * scale);
+    ctx.lineTo(x - width * 0.36, top + height * 0.34);
+    ctx.lineTo(x - width * 0.24, top + height * 0.13);
+    ctx.lineTo(x + width * 0.24, top + height * 0.13);
+    ctx.lineTo(x + width * 0.36, top + height * 0.34);
+    ctx.lineTo(x + width * 0.43, bottom - 8 * scale);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = '#172432';
+    ctx.beginPath();
+    ctx.moveTo(x - width * 0.25, top + height * 0.14);
+    ctx.lineTo(x - width * 0.17, top + height * 0.34);
+    ctx.lineTo(x + width * 0.17, top + height * 0.34);
+    ctx.lineTo(x + width * 0.25, top + height * 0.14);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.beginPath();
+    ctx.moveTo(x - width * 0.2, top + height * 0.17);
+    ctx.lineTo(x - width * 0.14, top + height * 0.31);
+    ctx.lineTo(x - width * 0.03, top + height * 0.31);
+    ctx.lineTo(x - width * 0.03, top + height * 0.17);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = '#252a31';
+    ctx.fillRect(x - width * 0.4, bottom - 20 * scale, width * 0.8, 7 * scale);
+    ctx.fillStyle = '#fff2a1';
+    ctx.fillRect(x - width * 0.34, bottom - 17 * scale, width * 0.18, 5 * scale);
+    ctx.fillRect(x + width * 0.16, bottom - 17 * scale, width * 0.18, 5 * scale);
+    ctx.fillStyle = '#a83232';
+    ctx.fillRect(x - width * 0.36, bottom - 9 * scale, width * 0.2, 5 * scale);
+    ctx.fillRect(x + width * 0.16, bottom - 9 * scale, width * 0.2, 5 * scale);
+    if (isPlayer) {
+      ctx.fillStyle = '#efffc4';
+      ctx.fillRect(x - width * 0.3, bottom - 2 * scale, width * 0.6, 2 * scale);
+    }
   }
 
-  window.addEventListener('keydown', key);
-  timer = setInterval(loop, 16);
+  function drawHud() {
+    hud.textContent = `SCORE ${Math.floor(score)}   SPEED ${Math.round(speed * 110)} KM/H   STEER: A/D OR ARROWS   ACCELERATE/BRAKE: W/S`;
+  }
+
+  window.addEventListener('keydown', keyDown);
+  window.addEventListener('keyup', keyUp);
+  window.addEventListener('blur', clearInputs);
+  document.addEventListener('visibilitychange', clearInputs);
+  spawnTraffic(0.35, [], -0.66);
+  spawnTraffic(0.66, traffic, 0.66);
   draw();
-  return () => { clearInterval(timer); window.removeEventListener('keydown', key); };
+  frame = requestAnimationFrame(loop);
+  return () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener('keydown', keyDown);
+    window.removeEventListener('keyup', keyUp);
+    window.removeEventListener('blur', clearInputs);
+    document.removeEventListener('visibilitychange', clearInputs);
+    hud.remove();
+    restartButton?.remove();
+  };
 }
 
 function pulseGame() {
