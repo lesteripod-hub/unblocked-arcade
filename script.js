@@ -123,306 +123,420 @@ function carsGame() {
   canvas.height = 500;
   canvas.className = 'cars-canvas';
   stage.appendChild(canvas);
-  const ctx = canvas.getContext('2d');
+  const gl = canvas.getContext('webgl', {antialias: true});
   const hud = document.createElement('div');
   hud.className = 'cars-hud';
   stage.appendChild(hud);
-  const keys = new Set();
-  const trafficColors = ['#ff7043', '#7c5cff', '#59d8dc', '#f4c95d'];
-  let traffic = [];
-  let playerOffset = 0;
-  let speed = 0.78;
-  let score = 0;
-  let roadTravel = 0;
-  let spawnTimer = 1;
-  let lastTime = 0;
-  let animationTime = 0;
-  let frame = 0;
-  let ended = false;
-  let restartButton;
-
-  function spawnTraffic(progress, reserved = [], preferredOffset) {
-    const choices = [-0.66, -0.22, 0.22, 0.66].filter(offset =>
-      !reserved.some(car => car.progress < progress + 0.16 && Math.abs(car.offset - offset) < 0.15)
-    );
-    if (!choices.length) return;
-    const offset = choices.includes(preferredOffset)
-      ? preferredOffset
-      : choices[Math.floor(Math.random() * choices.length)];
-    traffic.push({offset, progress, color: trafficColors[Math.floor(Math.random() * trafficColors.length)]});
+  if (!gl) {
+    hud.textContent = '3D GRAPHICS UNAVAILABLE · THIS BROWSER COULD NOT START WEBGL';
+    return () => hud.remove();
   }
 
+  const vertexSource = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    uniform mat4 uModel;
+    uniform mat4 uView;
+    uniform mat4 uProjection;
+    varying vec3 vNormal;
+    void main() {
+      vNormal = mat3(uModel) * aNormal;
+      gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+    }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    uniform vec3 uColor;
+    varying vec3 vNormal;
+    void main() {
+      float light = 0.42 + 0.58 * max(dot(normalize(vNormal), normalize(vec3(-0.4, 0.9, 0.7))), 0.0);
+      gl_FragColor = vec4(uColor * light, 1.0);
+    }
+  `;
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error(`Night Rush shader error: ${error}`);
+    }
+    return shader;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`Night Rush WebGL link error: ${gl.getProgramInfoLog(program)}`);
+  }
+  gl.useProgram(program);
+
+  const faces = [
+    [[0, 0, 1], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+    [[0, 0, -1], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]],
+    [[1, 0, 0], [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]]],
+    [[-1, 0, 0], [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+    [[0, 1, 0], [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]]],
+    [[0, -1, 0], [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]]
+  ];
+  const vertices = [];
+  faces.forEach(([normal, corners]) => {
+    [0, 1, 2, 0, 2, 3].forEach(index => vertices.push(...corners[index], ...normal));
+  });
+  const cubeBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cubeBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+  const positionLocation = gl.getAttribLocation(program, 'aPosition');
+  const normalLocation = gl.getAttribLocation(program, 'aNormal');
+  gl.enableVertexAttribArray(positionLocation);
+  gl.enableVertexAttribArray(normalLocation);
+  gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 24, 0);
+  gl.vertexAttribPointer(normalLocation, 3, gl.FLOAT, false, 24, 12);
+
+  const modelLocation = gl.getUniformLocation(program, 'uModel');
+  const viewLocation = gl.getUniformLocation(program, 'uView');
+  const projectionLocation = gl.getUniformLocation(program, 'uProjection');
+  const colorLocation = gl.getUniformLocation(program, 'uColor');
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) / (near - far), -1,
+      0, 0, 2 * far * near / (near - far), 0
+    ]);
+  }
+  function normalize(vector) {
+    const length = Math.hypot(vector[0], vector[1], vector[2]);
+    return vector.map(value => value / length);
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+  function lookAt(eye, target) {
+    const z = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const x = normalize(cross([0, 1, 0], z));
+    const y = cross(z, x);
+    return new Float32Array([
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+    ]);
+  }
+  function colorVector(hex) {
+    const value = parseInt(hex.slice(1), 16);
+    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255];
+  }
+  function box(x, y, z, width, height, depth, color, yaw = 0) {
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    gl.uniformMatrix4fv(modelLocation, false, new Float32Array([
+      cos * width / 2, 0, -sin * width / 2, 0,
+      0, height / 2, 0, 0,
+      sin * depth / 2, 0, cos * depth / 2, 0,
+      x, y, z, 1
+    ]));
+    gl.uniform3fv(colorLocation, colorVector(color));
+    gl.drawArrays(gl.TRIANGLES, 0, 36);
+  }
+
+  const keys = new Set();
+  const cellSize = 90;
+  const roadWidth = 18;
+  const trafficColors = ['#bb3037', '#d2d7d8', '#376b9c', '#ba9b69', '#78868a'];
+  const buildingColors = ['#87949a', '#b6b0a5', '#637b88', '#cfbfaa', '#738188', '#a8bac0'];
+  const player = {x: 0, z: -13, yaw: 0};
+  const camera = {x: player.x, z: player.z + 8};
+  let speed = 0;
+  let distanceTravelled = 0;
+  let cityBuildings = [];
+  let cityCellX = NaN;
+  let cityCellZ = NaN;
+  let traffic = [];
+  let lastTime = 0;
+  let frame = 0;
+  let statusMessage = '';
+  let statusUntil = 0;
+  let animationTime = 0;
+
   function keyDown(event) {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(event.code)) return;
-    event.preventDefault();
-    keys.add(event.code);
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space'].includes(event.code)) {
+      event.preventDefault();
+      keys.add(event.code);
+    }
   }
 
   function keyUp(event) { keys.delete(event.code); }
   function clearInputs() { keys.clear(); }
 
-  function reset() {
-    traffic = [];
-    playerOffset = 0;
-    speed = 0.78;
-    score = 0;
-    roadTravel = 0;
-    spawnTimer = 1;
-    lastTime = 0;
-    ended = false;
-    keys.clear();
-    restartButton?.remove();
-    restartButton = null;
-    spawnTraffic(0.35, [], -0.66);
-    spawnTraffic(0.66, traffic, 0.66);
-    draw();
-    frame = requestAnimationFrame(loop);
+  function randomForCell(x, z, seed) {
+    const value = Math.sin(x * 127.1 + z * 311.7 + seed * 74.7) * 43758.5453;
+    return value - Math.floor(value);
+  }
+
+  function rebuildCity() {
+    const centerX = Math.floor(player.x / cellSize);
+    const centerZ = Math.floor(player.z / cellSize);
+    if (centerX === cityCellX && centerZ === cityCellZ) return;
+    cityCellX = centerX;
+    cityCellZ = centerZ;
+    cityBuildings = [];
+    for (let x = centerX - 2; x <= centerX + 2; x++) {
+      for (let z = centerZ - 2; z <= centerZ + 2; z++) {
+        for (let slot = 0; slot < 2; slot++) {
+          const sign = slot === 0 ? -1 : 1;
+          const width = 21 + randomForCell(x, z, slot + 1) * 5;
+          const depth = 22 + randomForCell(x, z, slot + 2) * 6;
+          cityBuildings.push({
+            x: x * cellSize + 45 + sign * 16,
+            z: z * cellSize + 45 - sign * 16,
+            width,
+            depth,
+            height: 15 + randomForCell(x, z, slot + 3) * 36,
+            color: buildingColors[Math.floor(randomForCell(x, z, slot + 4) * buildingColors.length)],
+            sign: ['HOTEL', 'CAFE', 'MARKET', 'CITY'][Math.floor(randomForCell(x, z, slot + 5) * 4)]
+          });
+        }
+      }
+    }
+  }
+
+  function spawnTraffic(index) {
+    const horizontal = index % 2 === 0;
+    const direction = Math.random() < 0.5 ? -1 : 1;
+    const lane = Math.random() < 0.5 ? -4.7 : 4.7;
+    const vehicle = {
+      horizontal,
+      direction,
+      speed: 7 + Math.random() * 8,
+      color: trafficColors[Math.floor(Math.random() * trafficColors.length)],
+      x: 0,
+      z: 0,
+      yaw: 0
+    };
+    if (horizontal) {
+      vehicle.z = Math.round(player.z / cellSize) * cellSize + lane;
+      vehicle.x = player.x + direction * (75 + Math.random() * 170);
+      vehicle.yaw = direction > 0 ? -Math.PI / 2 : Math.PI / 2;
+    } else {
+      vehicle.x = Math.round(player.x / cellSize) * cellSize + lane;
+      vehicle.z = player.z + direction * (75 + Math.random() * 170);
+      vehicle.yaw = direction > 0 ? Math.PI : 0;
+    }
+    return vehicle;
+  }
+
+  function inRoad(x, z) {
+    const distanceX = Math.abs(x - Math.round(x / cellSize) * cellSize);
+    const distanceZ = Math.abs(z - Math.round(z / cellSize) * cellSize);
+    return Math.min(distanceX, distanceZ) < roadWidth * 0.5;
+  }
+
+  function collidesWithBuilding(x, z) {
+    return cityBuildings.some(building =>
+      Math.abs(x - building.x) < building.width / 2 + 1.25 &&
+      Math.abs(z - building.z) < building.depth / 2 + 2
+    );
+  }
+
+  function update(dt) {
+    const steering = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
+      (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+    const throttle = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) -
+      (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0);
+    if (throttle > 0) speed += (speed < 0 ? 24 : 13) * dt;
+    else if (throttle < 0) speed -= (speed > 0 ? 23 : 8) * dt;
+    else speed -= Math.sign(speed) * Math.min(Math.abs(speed), 3 * dt);
+
+    const onRoad = inRoad(player.x, player.z);
+    const maxSpeed = onRoad ? 30 : 12;
+    speed = Math.max(-9, Math.min(maxSpeed, speed));
+    if (keys.has('Space')) speed *= Math.max(0, 1 - dt * 4);
+
+    const turnRate = 0.22 + Math.min(Math.abs(speed) / 16, 1) * 0.74;
+    player.yaw -= steering * turnRate * dt * (speed < -0.5 ? -1 : 1);
+    const forwardX = -Math.sin(player.yaw);
+    const forwardZ = -Math.cos(player.yaw);
+    const nextX = player.x + forwardX * speed * dt;
+    const nextZ = player.z + forwardZ * speed * dt;
+    rebuildCity();
+    if (collidesWithBuilding(nextX, nextZ)) {
+      speed *= -0.12;
+      statusMessage = 'BUMPED A BUILDING · USE A/D TO TURN BACK';
+      statusUntil = animationTime + 2;
+    } else {
+      const trafficHit = traffic.some(vehicle => Math.hypot(vehicle.x - nextX, vehicle.z - nextZ) < 3.8);
+      if (trafficHit) {
+        speed *= -0.12;
+        statusMessage = 'TRAFFIC BUMP · WATCH THE ROAD';
+        statusUntil = animationTime + 2;
+      } else {
+        player.x = nextX;
+        player.z = nextZ;
+      }
+    }
+
+    if (!inRoad(player.x, player.z) && Math.abs(speed) > 12) speed = Math.sign(speed) * 12;
+    distanceTravelled += Math.abs(speed) * dt;
+    traffic.forEach((vehicle, index) => {
+      if (vehicle.horizontal) vehicle.x += vehicle.direction * vehicle.speed * dt;
+      else vehicle.z += vehicle.direction * vehicle.speed * dt;
+      if (Math.hypot(vehicle.x - player.x, vehicle.z - player.z) > 245) traffic[index] = spawnTraffic(index);
+    });
+    rebuildCity();
+    const follow = Math.min(1, dt * 5);
+    camera.x += (player.x - camera.x) * follow;
+    camera.z += (player.z - camera.z) * follow;
+  }
+
+  function drawCity() {
+    const centerX = Math.floor(player.x / cellSize);
+    const centerZ = Math.floor(player.z / cellSize);
+    for (let x = centerX - 2; x <= centerX + 2; x++) {
+      for (let z = centerZ - 2; z <= centerZ + 2; z++) {
+        const centerWorldX = x * cellSize + cellSize / 2;
+        const centerWorldZ = z * cellSize + cellSize / 2;
+        const ground = (x + z) % 2 ? '#6d7657' : '#667451';
+        box(centerWorldX, -0.48, centerWorldZ, cellSize, 0.5, cellSize, ground);
+        box(centerWorldX, -0.16, z * cellSize, cellSize, 0.15, roadWidth, '#343a3e');
+        box(x * cellSize, -0.16, centerWorldZ, roadWidth, 0.15, cellSize, '#343a3e');
+        box(centerWorldX, -0.04, z * cellSize + 11.5, cellSize, 0.22, 4, '#a6a397');
+        box(centerWorldX, -0.04, z * cellSize - 11.5, cellSize, 0.22, 4, '#a6a397');
+        box(x * cellSize + 11.5, -0.04, centerWorldZ, 4, 0.22, cellSize, '#a6a397');
+        box(x * cellSize - 11.5, -0.04, centerWorldZ, 4, 0.22, cellSize, '#a6a397');
+        box(centerWorldX, -0.065, z * cellSize - 0.42, cellSize, 0.03, 0.16, '#e1c75e');
+        box(centerWorldX, -0.065, z * cellSize + 0.42, cellSize, 0.03, 0.16, '#e1c75e');
+        box(x * cellSize - 0.42, -0.065, centerWorldZ, 0.16, 0.03, cellSize, '#e1c75e');
+        box(x * cellSize + 0.42, -0.065, centerWorldZ, 0.16, 0.03, cellSize, '#e1c75e');
+        for (let dash = 13; dash < 85; dash += 24) {
+          box(x * cellSize + dash, -0.06, z * cellSize - 4.8, 7, 0.025, 0.18, '#e8e8dc');
+          box(x * cellSize + dash, -0.06, z * cellSize + 4.8, 7, 0.025, 0.18, '#e8e8dc');
+          box(x * cellSize - 4.8, -0.06, z * cellSize + dash, 0.18, 0.025, 7, '#e8e8dc');
+          box(x * cellSize + 4.8, -0.06, z * cellSize + dash, 0.18, 0.025, 7, '#e8e8dc');
+        }
+        box(x * cellSize + 12, 3.6, z * cellSize + 12, 0.2, 7.2, 0.2, '#4b5050');
+        box(x * cellSize + 12, 7.2, z * cellSize + 11.2, 1.8, 0.15, 0.15, '#4b5050');
+        box(x * cellSize + 12, 7.15, z * cellSize + 10.3, 0.38, 0.25, 0.4, '#f2d989');
+      }
+    }
+    for (let x = centerX - 1; x <= centerX + 1; x++) {
+      for (let z = centerZ - 1; z <= centerZ + 1; z++) {
+        const treeX = x * cellSize + (randomForCell(x, z, 7) < 0.5 ? 14 : 76);
+        const treeZ = z * cellSize + 45;
+        if (randomForCell(x, z, 8) > 0.25) {
+          box(treeX, 1.4, treeZ, 0.65, 2.8, 0.65, '#65503d');
+          box(treeX, 4.2, treeZ, 4.8, 3.5, 4.8, '#46794e');
+          box(treeX, 6.6, treeZ, 3.5, 2.4, 3.5, '#568959');
+        }
+      }
+    }
+    cityBuildings.forEach(drawBuilding);
+  }
+
+  function drawBuilding(building) {
+    const {x, z, width, depth, height, color} = building;
+    box(x, height / 2, z, width, height, depth, color);
+    box(x, height + 0.35, z, width + 1, 0.7, depth + 1, '#48545b');
+    const floors = Math.max(2, Math.floor(height / 5));
+    const rows = Math.min(5, floors);
+    for (let row = 0; row < rows; row++) {
+      const y = 2.8 + row * 4.4;
+      if (y > height - 1) break;
+      for (let column = -1; column <= 1; column++) {
+        const windowColor = (row + column) % 3 === 0 ? '#e5c986' : '#405a68';
+        box(x + column * 5.3, y, z - depth / 2 - 0.08, 2.5, 1.8, 0.14, windowColor);
+        box(x + width / 2 + 0.08, y, z + column * 5.3, 0.14, 1.8, 2.5, windowColor);
+      }
+    }
+    box(x, 2.2, z - depth / 2 - 0.16, width * 0.66, 0.9, 0.18, '#d4c38d');
+    box(x, 2.25, z - depth / 2 - 0.28, width * 0.5, 0.52, 0.06, '#34444b');
+  }
+
+  function boxLocal(x, z, yaw, localX, y, localZ, width, height, depth, color) {
+    const worldX = x + localX * Math.cos(yaw) + localZ * Math.sin(yaw);
+    const worldZ = z - localX * Math.sin(yaw) + localZ * Math.cos(yaw);
+    box(worldX, y, worldZ, width, height, depth, color, yaw);
+  }
+
+  function drawCar(x, z, yaw, color, playerCar = false) {
+    boxLocal(x, z, yaw, 0, 0.55, 0, 2.1, 0.55, 4.25, color);
+    boxLocal(x, z, yaw, 0, 0.83, -1.22, 1.92, 0.28, 1.55, color);
+    boxLocal(x, z, yaw, 0, 1.22, 0.12, 1.62, 0.75, 2.08, '#33424a');
+    boxLocal(x, z, yaw, 0, 1.62, 0.13, 1.35, 0.1, 1.42, color);
+    boxLocal(x, z, yaw, 0, 1.23, -0.99, 1.42, 0.48, 0.08, '#8eafb5');
+    boxLocal(x, z, yaw, 0, 1.23, 1.17, 1.38, 0.45, 0.08, '#253b46');
+    for (const side of [-1, 1]) {
+      for (const axle of [-1, 1]) {
+        boxLocal(x, z, yaw, side * 1.02, 0.34, axle * 1.25, 0.42, 0.65, 0.88, '#17191b');
+      }
+      boxLocal(x, z, yaw, side * 0.72, 0.58, 2.12, 0.43, 0.22, 0.08, '#e24e4e');
+      boxLocal(x, z, yaw, side * 0.72, 0.75, -2.12, 0.35, 0.2, 0.08, '#f3e7c7');
+    }
+    boxLocal(x, z, yaw, 0, 0.36, 2.14, 1.45, 0.16, 0.12, '#a9afb1');
+    if (playerCar) {
+      boxLocal(x, z, yaw, 0, 0.99, 0.14, 0.08, 0.12, 1.1, '#b8c2c3');
+      boxLocal(x, z, yaw, -1.15, 0.73, -0.42, 0.3, 0.18, 0.14, '#dbe5e7');
+      boxLocal(x, z, yaw, 1.15, 0.73, -0.42, 0.3, 0.18, 0.14, '#dbe5e7');
+    }
+  }
+
+  function drawTraffic() {
+    traffic.forEach(vehicle => drawCar(vehicle.x, vehicle.z, vehicle.yaw, vehicle.color));
+  }
+
+  function drawScene() {
+    gl.clearColor(0.58, 0.77, 0.86, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const forwardX = -Math.sin(player.yaw);
+    const forwardZ = -Math.cos(player.yaw);
+    const followDistance = 9 + Math.min(Math.abs(speed) * 0.08, 3);
+    const eye = [
+      camera.x - forwardX * followDistance,
+      5.1 + Math.min(Math.abs(speed) * 0.025, 0.8),
+      camera.z - forwardZ * followDistance
+    ];
+    const target = [camera.x + forwardX * 5, 1.2, camera.z + forwardZ * 5];
+    gl.uniformMatrix4fv(viewLocation, false, lookAt(eye, target));
+    drawCity();
+    box(140, 70, -250, 12, 12, 1, '#f3d695');
+    drawTraffic();
+    drawCar(player.x, player.z, player.yaw, '#252d33', true);
+  }
+
+  function drawHud() {
+    const heading = (((-player.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const compass = ['N', 'E', 'S', 'W'][Math.round(heading / (Math.PI / 2)) % 4];
+    const surface = inRoad(player.x, player.z) ? 'ROAD' : 'OFF-ROAD';
+    const message = animationTime < statusUntil ? `\n${statusMessage}` : '';
+    hud.textContent = `OPEN CITY · ${Math.round(Math.abs(speed) * 7)} KM/H · ${compass} · ${surface}\nWASD / ARROWS DRIVE · W/↑ GAS · S/↓ BRAKE OR REVERSE · SPACE HANDBRAKE${message}`;
   }
 
   function loop(now) {
     const dt = Math.min((now - (lastTime || now)) / 1000, 0.04);
     lastTime = now;
     animationTime += dt;
-    if (!ended) {
-      const steering = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
-        (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
-      const accelerating = keys.has('ArrowUp') || keys.has('KeyW');
-      const braking = keys.has('ArrowDown') || keys.has('KeyS');
-      speed += (accelerating ? 0.65 : braking ? -0.95 : -0.08) * dt;
-      speed = Math.max(0.38, Math.min(1.6, speed));
-      playerOffset = Math.max(-0.74, Math.min(0.74, playerOffset + steering * dt * (0.72 + speed * 0.35)));
-      roadTravel += speed * dt;
-      score += speed * dt * 12;
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnTraffic(0.04, traffic);
-        spawnTimer = Math.max(0.62, 1.35 - speed * 0.35) + Math.random() * 0.5;
-      }
-
-      traffic.forEach(car => { car.progress += speed * dt * 0.16; });
-      if (traffic.some(car => car.progress > 0.84 && car.progress < 0.99 &&
-          Math.abs(car.offset - playerOffset) < 0.23)) {
-        endRace();
-      }
-      traffic = traffic.filter(car => {
-        if (car.progress > 1.12) {
-          score += 50;
-          return false;
-        }
-        return car.progress < 1.16;
-      });
-    }
-    draw();
-    if (!ended) frame = requestAnimationFrame(loop);
-  }
-
-  function endRace() {
-    ended = true;
-    restartButton = document.createElement('button');
-    restartButton.className = 'cars-restart';
-    restartButton.textContent = 'RACE AGAIN';
-    restartButton.addEventListener('click', reset);
-    stage.appendChild(restartButton);
-  }
-
-  function roadCenter(progress) {
-    return 400 + Math.sin(roadTravel * 0.32 + progress * 2.1) * progress * 34;
-  }
-
-  function roadHalfWidth(progress) {
-    return 75 + progress * 285;
-  }
-
-  function screenY(progress) {
-    return 145 + Math.pow(progress, 1.8) * 355;
-  }
-
-  function draw() {
-    const sky = ctx.createLinearGradient(0, 0, 0, 220);
-    sky.addColorStop(0, '#16213b');
-    sky.addColorStop(0.65, '#657d9c');
-    sky.addColorStop(1, '#f2a76e');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = 'rgba(255,215,149,.9)';
-    ctx.beginPath();
-    ctx.arc(610, 115, 34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#364756';
-    ctx.beginPath();
-    ctx.moveTo(0, 185); ctx.lineTo(110, 125); ctx.lineTo(205, 180);
-    ctx.lineTo(340, 112); ctx.lineTo(470, 185); ctx.lineTo(605, 130);
-    ctx.lineTo(800, 190); ctx.lineTo(800, 500); ctx.lineTo(0, 500);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#526844';
-    ctx.fillRect(0, 185, 800, 315);
-
-    const horizon = 145;
-    const topCenter = roadCenter(0);
-    const bottomCenter = roadCenter(1);
-    const road = [
-      [topCenter - roadHalfWidth(0), horizon], [topCenter + roadHalfWidth(0), horizon],
-      [bottomCenter + roadHalfWidth(1), 500], [bottomCenter - roadHalfWidth(1), 500]
-    ];
-    ctx.fillStyle = '#333a46';
-    ctx.beginPath(); ctx.moveTo(road[0][0], road[0][1]);
-    road.slice(1).forEach(point => ctx.lineTo(point[0], point[1]));
-    ctx.closePath(); ctx.fill();
-
-    ctx.strokeStyle = '#e7e4d8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(topCenter - roadHalfWidth(0), horizon);
-    ctx.lineTo(bottomCenter - roadHalfWidth(1), 500);
-    ctx.moveTo(topCenter + roadHalfWidth(0), horizon);
-    ctx.lineTo(bottomCenter + roadHalfWidth(1), 500);
-    ctx.stroke();
-
-    for (let stripe = 0; stripe < 14; stripe++) {
-      const progress = (stripe / 14 + (roadTravel * 0.22 % 1)) % 1;
-      const next = Math.min(1, progress + 0.035 + progress * 0.035);
-      const y1 = screenY(progress);
-      const y2 = screenY(next);
-      const center1 = roadCenter(progress);
-      const center2 = roadCenter(next);
-      const half1 = roadHalfWidth(progress);
-      const half2 = roadHalfWidth(next);
-      const alternate = Math.floor(progress * 28) % 2 === 0;
-      ctx.fillStyle = alternate ? '#f5f0d8' : '#db604d';
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(center1 + side * (half1 + 1), y1);
-        ctx.lineTo(center1 + side * (half1 + 1 + 7 * progress), y1);
-        ctx.lineTo(center2 + side * (half2 + 1 + 7 * next), y2);
-        ctx.lineTo(center2 + side * (half2 + 1), y2);
-        ctx.closePath(); ctx.fill();
-      }
-    }
-
-    for (let divider = 1; divider < 4; divider++) {
-      for (let marker = 0; marker < 12; marker++) {
-        const progress = (marker / 12 + (roadTravel * 0.22 % 1)) % 1;
-        if (Math.floor((marker + roadTravel * 2.6) % 2) !== 0) continue;
-        const y = screenY(progress);
-        const width = 2 + progress * 5;
-        const x = roadCenter(progress) + (divider / 4 * 2 - 1) * roadHalfWidth(progress);
-        ctx.fillStyle = '#efeddf';
-        ctx.fillRect(x - width / 2, y, width, 8 + progress * 34);
-      }
-    }
-
-    drawRoadside();
-    traffic.slice().sort((a, b) => a.progress - b.progress).forEach(car => {
-      const y = screenY(car.progress);
-      const x = roadCenter(car.progress) + car.offset * roadHalfWidth(car.progress);
-      drawCar(x, y, 0.24 + car.progress * 1.05, car.color, false);
-    });
-
-    const playerProgress = 0.88;
-    const playerY = screenY(playerProgress);
-    const playerX = roadCenter(playerProgress) + playerOffset * roadHalfWidth(playerProgress);
-    drawCar(playerX, playerY, 0.28 + playerProgress * 1.05, '#b7ff32', true);
+    update(dt);
+    drawScene();
     drawHud();
-  }
-
-  function drawRoadside() {
-    for (let i = 0; i < 9; i++) {
-      const progress = (i / 9 + (roadTravel * 0.11 % 1)) % 1;
-      const y = screenY(progress);
-      const scale = 0.22 + progress * 1.15;
-      const center = roadCenter(progress);
-      const edge = roadHalfWidth(progress);
-      for (const side of [-1, 1]) {
-        const x = center + side * (edge + 22 * scale);
-        const trunkWidth = Math.max(2, 5 * scale);
-        const trunkHeight = 24 * scale;
-        ctx.fillStyle = '#49382b';
-        ctx.fillRect(x - trunkWidth / 2, y - trunkHeight, trunkWidth, trunkHeight);
-        ctx.fillStyle = i % 2 ? '#183d35' : '#245344';
-        ctx.beginPath();
-        ctx.moveTo(x, y - 64 * scale);
-        ctx.lineTo(x - 20 * scale, y - 16 * scale);
-        ctx.lineTo(x + 20 * scale, y - 16 * scale);
-        ctx.closePath(); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(x, y - 48 * scale);
-        ctx.lineTo(x - 25 * scale, y - 5 * scale);
-        ctx.lineTo(x + 25 * scale, y - 5 * scale);
-        ctx.closePath(); ctx.fill();
-      }
-    }
-  }
-
-  function drawCar(x, bottom, scale, color, isPlayer) {
-    const width = (isPlayer ? 54 : 43) * scale;
-    const height = (isPlayer ? 67 : 55) * scale;
-    const top = bottom - height;
-    ctx.fillStyle = 'rgba(0,0,0,.4)';
-    ctx.beginPath();
-    ctx.ellipse(x, bottom + 2 * scale, width * 0.64, 8 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#11151a';
-    ctx.beginPath();
-    ctx.moveTo(x - width * 0.5, bottom - 8 * scale);
-    ctx.lineTo(x - width * 0.42, top + height * 0.32);
-    ctx.lineTo(x - width * 0.25, top + height * 0.12);
-    ctx.lineTo(x + width * 0.25, top + height * 0.12);
-    ctx.lineTo(x + width * 0.42, top + height * 0.32);
-    ctx.lineTo(x + width * 0.5, bottom - 8 * scale);
-    ctx.closePath(); ctx.fill();
-
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(x - width * 0.43, bottom - 8 * scale);
-    ctx.lineTo(x - width * 0.36, top + height * 0.34);
-    ctx.lineTo(x - width * 0.24, top + height * 0.13);
-    ctx.lineTo(x + width * 0.24, top + height * 0.13);
-    ctx.lineTo(x + width * 0.36, top + height * 0.34);
-    ctx.lineTo(x + width * 0.43, bottom - 8 * scale);
-    ctx.closePath(); ctx.fill();
-
-    ctx.fillStyle = '#172432';
-    ctx.beginPath();
-    ctx.moveTo(x - width * 0.25, top + height * 0.14);
-    ctx.lineTo(x - width * 0.17, top + height * 0.34);
-    ctx.lineTo(x + width * 0.17, top + height * 0.34);
-    ctx.lineTo(x + width * 0.25, top + height * 0.14);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.25)';
-    ctx.beginPath();
-    ctx.moveTo(x - width * 0.2, top + height * 0.17);
-    ctx.lineTo(x - width * 0.14, top + height * 0.31);
-    ctx.lineTo(x - width * 0.03, top + height * 0.31);
-    ctx.lineTo(x - width * 0.03, top + height * 0.17);
-    ctx.closePath(); ctx.fill();
-
-    ctx.fillStyle = '#252a31';
-    ctx.fillRect(x - width * 0.4, bottom - 20 * scale, width * 0.8, 7 * scale);
-    ctx.fillStyle = '#fff2a1';
-    ctx.fillRect(x - width * 0.34, bottom - 17 * scale, width * 0.18, 5 * scale);
-    ctx.fillRect(x + width * 0.16, bottom - 17 * scale, width * 0.18, 5 * scale);
-    ctx.fillStyle = '#a83232';
-    ctx.fillRect(x - width * 0.36, bottom - 9 * scale, width * 0.2, 5 * scale);
-    ctx.fillRect(x + width * 0.16, bottom - 9 * scale, width * 0.2, 5 * scale);
-    if (isPlayer) {
-      ctx.fillStyle = '#efffc4';
-      ctx.fillRect(x - width * 0.3, bottom - 2 * scale, width * 0.6, 2 * scale);
-    }
-  }
-
-  function drawHud() {
-    hud.textContent = `SCORE ${Math.floor(score)}   SPEED ${Math.round(speed * 110)} KM/H   STEER: A/D OR ARROWS   ACCELERATE/BRAKE: W/S`;
+    frame = requestAnimationFrame(loop);
   }
 
   window.addEventListener('keydown', keyDown);
   window.addEventListener('keyup', keyUp);
   window.addEventListener('blur', clearInputs);
   document.addEventListener('visibilitychange', clearInputs);
-  spawnTraffic(0.35, [], -0.66);
-  spawnTraffic(0.66, traffic, 0.66);
-  draw();
+  rebuildCity();
+  traffic = Array.from({length: 10}, (_, index) => spawnTraffic(index));
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniformMatrix4fv(projectionLocation, false, perspective(Math.PI / 3.4, canvas.width / canvas.height, 0.1, 400));
   frame = requestAnimationFrame(loop);
   return () => {
     cancelAnimationFrame(frame);
@@ -431,7 +545,8 @@ function carsGame() {
     window.removeEventListener('blur', clearInputs);
     document.removeEventListener('visibilitychange', clearInputs);
     hud.remove();
-    restartButton?.remove();
+    gl.deleteBuffer(cubeBuffer);
+    gl.deleteProgram(program);
   };
 }
 
