@@ -10,8 +10,12 @@ document.querySelectorAll('.game-card').forEach(card => {
 document.getElementById('backButton').addEventListener('click', closeGame);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && modal.classList.contains('open')) {
+    const blockMenu = stage.querySelector('.tiny-block-menu');
     const friendsPanel = stage.querySelector('.tiny-friends-panel');
-    if (friendsPanel && !friendsPanel.hidden) friendsPanel.hidden = true;
+    if (blockMenu && !blockMenu.hidden) {
+      blockMenu.hidden = true;
+      stage.querySelector('.block-menu-toggle')?.setAttribute('aria-expanded', 'false');
+    } else if (friendsPanel && !friendsPanel.hidden) friendsPanel.hidden = true;
     else closeGame();
   }
 });
@@ -1480,17 +1484,44 @@ function tinyBlocksGame() {
   toolbar.className = 'block-toolbar';
   const status = document.createElement('span');
   status.className = 'block-count';
+  const blockPicker = document.createElement('div');
+  blockPicker.className = 'block-picker';
+  const blockMenuToggle = document.createElement('button');
+  blockMenuToggle.type = 'button';
+  blockMenuToggle.className = 'block-menu-toggle';
+  blockMenuToggle.textContent = 'BLOCKS ▾';
+  blockMenuToggle.setAttribute('aria-expanded', 'false');
+  blockMenuToggle.setAttribute('aria-controls', 'tinyBlockMenu');
+  blockMenuToggle.title = 'Open block menu (B)';
+  const selectedBlockLabel = document.createElement('span');
+  selectedBlockLabel.className = 'selected-block-label';
+  selectedBlockLabel.textContent = `SELECTED: ${blockNames[selectedBlock]}`;
+  const blockMenu = document.createElement('div');
+  blockMenu.id = 'tinyBlockMenu';
+  blockMenu.className = 'tiny-block-menu';
+  blockMenu.hidden = true;
+  blockMenu.setAttribute('role', 'group');
+  blockMenu.setAttribute('aria-label', 'Block types');
+  const blockMenuHint = document.createElement('span');
+  blockMenuHint.className = 'block-menu-hint';
+  blockMenuHint.textContent = 'Click a block · keys 1–8 quick-select';
+  blockMenu.appendChild(blockMenuHint);
   const blockButtons = blockNames.map((name, index) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = `${index + 1} ${name}`;
     button.className = index === selectedBlock ? 'selected' : '';
     button.setAttribute('aria-pressed', String(index === selectedBlock));
-    button.addEventListener('click', () => selectBlock(index));
-    toolbar.appendChild(button);
+    button.addEventListener('click', () => {
+      selectBlock(index);
+      setBlockMenuOpen(false);
+      blockMenuToggle.focus();
+    });
+    blockMenu.appendChild(button);
     return button;
   });
-  toolbar.appendChild(status);
+  blockPicker.append(blockMenuToggle, selectedBlockLabel, blockMenu);
+  toolbar.append(blockPicker, status);
   stage.appendChild(toolbar);
 
   const friendCodeKey = 'tinyBlocksFriendCode';
@@ -1593,11 +1624,22 @@ function tinyBlocksGame() {
   closeFriendsButton.addEventListener('click', () => { friendPanel.hidden = true; });
   renderFriendCodes();
 
+  function setBlockMenuOpen(open) {
+    blockMenu.hidden = !open;
+    blockMenuToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      friendPanel.hidden = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
+  }
+  blockMenuToggle.addEventListener('click', () => setBlockMenuOpen(blockMenu.hidden));
+
   function updateStatus() {
-    status.textContent = `MAP ${width}x${depth} · 1-8 KEYS / CLICK PALETTE · 9 FRIENDS · Built ${placed} · Broken ${removed}`;
+    status.textContent = `MAP ${width}x${depth} · Built ${placed} · Broken ${removed} · B BLOCKS · 9 FRIENDS`;
   }
   function selectBlock(index) {
     selectedBlock = index;
+    selectedBlockLabel.textContent = `SELECTED: ${blockNames[index]}`;
     blockButtons.forEach((button, i) => {
       button.classList.toggle('selected', i === index);
       button.setAttribute('aria-pressed', String(i === index));
@@ -1741,9 +1783,15 @@ function tinyBlocksGame() {
 
   function keyDown(e) {
     if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.code === 'KeyB') {
+      e.preventDefault();
+      if (!e.repeat) setBlockMenuOpen(blockMenu.hidden);
+      return;
+    }
     if (e.code === 'Digit9' || e.code === 'Numpad9') {
       e.preventDefault();
       if (e.repeat) return;
+      setBlockMenuOpen(false);
       friendPanel.hidden = !friendPanel.hidden;
       if (!friendPanel.hidden) {
         if (document.pointerLockElement) document.exitPointerLock();
@@ -1754,7 +1802,10 @@ function tinyBlocksGame() {
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault();
     const digit = Number(e.code.startsWith('Digit') ? e.code.slice(5) :
       e.code.startsWith('Numpad') ? e.code.slice(6) : 0);
-    if (digit >= 1 && digit <= 8) selectBlock(digit - 1);
+    if (digit >= 1 && digit <= 8) {
+      selectBlock(digit - 1);
+      setBlockMenuOpen(false);
+    }
     if (e.code === 'Space' && !e.repeat && player.jump === 0) player.jumpVelocity = 7.5;
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) keys.add(e.code);
   }
