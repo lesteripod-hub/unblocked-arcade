@@ -45,6 +45,7 @@ function openGame(game, name) {
   if (game === 'tetris') activeCleanup = tetrisGame();
   if (game === 'memory') activeCleanup = memoryGame();
   if (game === 'pong') activeCleanup = pongGame();
+  if (game === 'football') activeCleanup = footballGame();
   if (game === 'cars') activeCleanup = carsGame();
   if (game === 'pulse') activeCleanup = pulseGame();
   if (game === 'runner') activeCleanup = runnerGame();
@@ -1235,4 +1236,595 @@ function pongGame() {
   }
   window.addEventListener('keydown',key);window.addEventListener('keyup',key);timer=setInterval(loop,16);draw();
   return ()=>{clearInterval(timer);window.removeEventListener('keydown',key);window.removeEventListener('keyup',key);};
+}
+
+function footballGame() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  canvas.className = 'football-canvas';
+  stage.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  const hud = document.createElement('div');
+  hud.className = 'football-hud';
+  stage.appendChild(hud);
+
+  const keys = new Set();
+  const player = {x: 220, y: 250, r: 15, speed: 220, color: '#b7ff32', phase: 0, kick: 0, tackleTimer: 0};
+  const playerKeeper = {x: 52, y: 250, homeY: 250, r: 19, speed: 250, color: '#ffd166', phase: 12, keeper: true};
+  const defenders = [
+    {x: 475, y: 190, homeX: 475, homeY: 190, r: 15, speed: 95, color: '#ff7043', phase: 1},
+    {x: 510, y: 310, homeX: 510, homeY: 310, r: 15, speed: 88, color: '#ff7043', phase: 3}
+  ];
+  const rivalKeeper = {x: 748, y: 250, homeY: 250, r: 19, speed: 250, color: '#47c7ef', phase: 13, keeper: true};
+  const teammate = {x: 145, y: 250, homeX: 145, homeY: 250, r: 15, speed: 145, color: '#b7ff32', phase: 4};
+  const ball = {x: player.x + 22, y: player.y, z: 0, r: 8, vx: 0, vy: 0, vz: 0, loose: false};
+  let facing = {x: 1, y: 0};
+  let cameraX = player.x;
+  let score = 0;
+  let rivalScore = 0;
+  let timeLeft = 60;
+  let animationTime = 0;
+  let ended = false;
+  let frame = 0;
+  let lastTime = 0;
+  let lastShot = 0;
+  let lastTackle = 0;
+  let possession = 'player';
+  let possessionGrace = 1.1;
+  let rivalCarrier = -1;
+  let replayButton;
+
+  function resetBall() {
+    player.x = 220;
+    player.y = 250;
+    player.kick = 0;
+    player.tackleTimer = 0;
+    player.running = false;
+    facing = {x: 1, y: 0};
+    ball.x = player.x + 22;
+    ball.y = player.y;
+    ball.z = 0;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.vz = 0;
+    ball.loose = false;
+    possession = 'player';
+    possessionGrace = 1.1;
+    rivalCarrier = -1;
+    defenders.forEach(defender => {
+      defender.x = defender.homeX;
+      defender.y = defender.homeY;
+    });
+    teammate.x = teammate.homeX;
+    teammate.y = teammate.homeY;
+    teammate.running = false;
+    playerKeeper.y = playerKeeper.homeY;
+    playerKeeper.running = false;
+    rivalKeeper.y = rivalKeeper.homeY;
+    rivalKeeper.running = false;
+    defenders.forEach(defender => { defender.running = false; });
+  }
+
+  function restart() {
+    score = 0;
+    rivalScore = 0;
+    timeLeft = 60;
+    ended = false;
+    lastTime = 0;
+    cameraX = player.x;
+    replayButton.remove();
+    replayButton = null;
+    resetBall();
+  }
+
+  function keyDown(e) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+      e.preventDefault();
+      keys.add(e.code);
+    }
+    if (e.code !== 'Space' || e.repeat || ended) return;
+    const now = performance.now();
+    if (possession === 'player' && now - lastShot > 250) {
+      lastShot = now;
+      player.kick = 1;
+      ball.x = player.x + facing.x * 23;
+      ball.y = player.y + facing.y * 23;
+      ball.z = 0;
+      ball.vx = facing.x * 510;
+      ball.vy = facing.y * 510;
+      ball.vz = 125;
+      ball.loose = true;
+      possession = null;
+    } else if (possession === 'rival' && now - lastTackle > 250) {
+      lastTackle = now;
+      player.kick = 0.7;
+      player.tackleTimer = 0.8;
+    } else if (possession === null && now - lastTackle > 250) {
+      lastTackle = now;
+      player.kick = 0.7;
+      player.tackleTimer = 0.8;
+    }
+  }
+  function keyUp(e) { keys.delete(e.code); }
+  function clearInputs() { keys.clear(); }
+
+  function takeBallForPlayer() {
+    possession = 'player';
+    possessionGrace = 1.1;
+    rivalCarrier = -1;
+    player.tackleTimer = 0;
+    ball.loose = false;
+    ball.z = 0;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.vz = 0;
+  }
+
+  function moveToward(entity, targetX, targetY, speed, dt) {
+    const dx = targetX - entity.x, dy = targetY - entity.y;
+    const distance = Math.hypot(dx, dy);
+    entity.running = distance > 1;
+    if (distance > 1) {
+      entity.x += dx / distance * Math.min(distance, speed * dt);
+      entity.y += dy / distance * Math.min(distance, speed * dt);
+    }
+  }
+
+  function nearestRivalIndices(x, y, count, excludeIndex = -1) {
+    return defenders
+      .map((defender, index) => ({index, distance: Math.hypot(defender.x - x, defender.y - y)}))
+      .filter(item => item.index !== excludeIndex)
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, count)
+      .map(item => item.index);
+  }
+
+  function returnToFormation(defender, shiftX, shiftY, dt) {
+    const targetX = Math.max(60, Math.min(700, defender.homeX + shiftX));
+    const targetY = Math.max(65, Math.min(435, defender.homeY + shiftY));
+    moveToward(defender, targetX, targetY, defender.speed * 0.7, dt);
+  }
+
+  function loop(now) {
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.04);
+    lastTime = now;
+    animationTime += dt;
+    player.kick = Math.max(0, player.kick - dt * 3);
+    possessionGrace = Math.max(0, possessionGrace - dt);
+    if (!ended) {
+      timeLeft = Math.max(0, timeLeft - dt);
+      const moveRight = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+      const moveForward = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0);
+      const cameraForward = cameraMovementBasis();
+      let dx = moveRight * cameraForward.right.x + moveForward * cameraForward.forward.x;
+      let dy = moveRight * cameraForward.right.y + moveForward * cameraForward.forward.y;
+      const length = Math.hypot(dx, dy);
+      player.running = length > 0;
+      if (length) {
+        dx /= length; dy /= length;
+        facing = {x: dx, y: dy};
+        player.x = Math.max(55, Math.min(690, player.x + dx * player.speed * dt));
+        player.y = Math.max(55, Math.min(445, player.y + dy * player.speed * dt));
+      }
+      moveToward(playerKeeper, playerKeeper.x, Math.max(205, Math.min(295, ball.y)), playerKeeper.speed, dt);
+      moveToward(rivalKeeper, rivalKeeper.x, Math.max(205, Math.min(295, ball.y)), rivalKeeper.speed, dt);
+      if (player.tackleTimer > 0) {
+        const target = possession === 'rival' ? defenders[rivalCarrier] : possession === null ? ball : null;
+        if (target) {
+          const targetX = target.x - player.x, targetY = target.y - player.y;
+          const distance = Math.hypot(targetX, targetY);
+          if (distance > 1) {
+            facing = {x: targetX / distance, y: targetY / distance};
+            player.x = Math.max(55, Math.min(690, player.x + facing.x * 360 * dt));
+            player.y = Math.max(55, Math.min(445, player.y + facing.y * 360 * dt));
+            player.running = true;
+          }
+          const tackleRange = possession === 'rival' ? 38 : 32;
+          if (distance < tackleRange && (possession === 'rival' || ball.z < 35)) takeBallForPlayer();
+        }
+        player.tackleTimer = Math.max(0, player.tackleTimer - dt);
+      }
+      if (possession === 'player') {
+        ball.x = player.x + facing.x * 22;
+        ball.y = player.y + facing.y * 22;
+      } else if (possession === 'rival') {
+        const carrier = defenders[rivalCarrier];
+        moveToward(carrier, 55, 250, carrier.speed * 1.08, dt);
+        ball.x = carrier.x - 22;
+        ball.y = carrier.y;
+        ball.z = 0;
+        if (carrier.x < playerKeeper.x + playerKeeper.r + carrier.r + 5 &&
+            Math.abs(carrier.y - playerKeeper.y) < playerKeeper.r + carrier.r + 5) {
+          possession = null;
+          rivalCarrier = -1;
+          ball.loose = true;
+          ball.x = playerKeeper.x + 85;
+          ball.y = carrier.y;
+          ball.vx = 185;
+          ball.vy = (carrier.y - playerKeeper.y) * 2;
+          ball.vz = 0;
+        }
+        if (ball.x < 45 && ball.y > 190 && ball.y < 310) {
+          rivalScore++;
+          resetBall();
+        }
+      } else if (ball.loose) {
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+        ball.z += ball.vz * dt;
+        ball.vz -= 390 * dt;
+        if (ball.z < 0) {
+          ball.z = 0;
+          ball.vz = ball.vz < -55 ? -ball.vz * 0.38 : 0;
+        }
+        const drag = Math.pow(0.985, dt * 60);
+        ball.vx *= drag; ball.vy *= drag;
+        if (ball.y < 48 || ball.y > 452) ball.vy *= -0.78;
+        if (ball.x < 48) ball.vx *= -0.78;
+        const blockRange = playerKeeper.r + ball.r + 13;
+        if (ball.z < 28 && ball.vx < 0 &&
+            ball.x <= playerKeeper.x + blockRange && ball.x >= playerKeeper.x - blockRange &&
+            Math.abs(ball.y - playerKeeper.y) < blockRange) {
+          ball.x = playerKeeper.x + blockRange;
+          ball.vx = Math.max(160, Math.abs(ball.vx) * 0.72);
+          ball.vy += (ball.y - playerKeeper.y) * 1.5;
+        } else if (ball.z < 28 && ball.vx > 0 &&
+            ball.x >= rivalKeeper.x - blockRange && ball.x <= rivalKeeper.x + blockRange &&
+            Math.abs(ball.y - rivalKeeper.y) < blockRange) {
+          ball.x = rivalKeeper.x - blockRange;
+          ball.vx = -Math.max(160, Math.abs(ball.vx) * 0.72);
+          ball.vy += (ball.y - rivalKeeper.y) * 1.5;
+        }
+        if (ball.x > 775 && ball.y > 190 && ball.y < 310 && ball.z < 55) {
+          score++;
+          resetBall();
+        } else if (ball.x < 25 && ball.y > 190 && ball.y < 310 && ball.z < 55) {
+          rivalScore++;
+          resetBall();
+        } else if (ball.x > 752) {
+          ball.vx *= -0.8;
+        } else if (Math.hypot(ball.vx, ball.vy) < 35) {
+          ball.loose = false;
+        }
+      }
+      if (possession === 'player') {
+        const pressers = nearestRivalIndices(player.x, player.y, 2);
+        const shiftX = Math.max(-80, Math.min(100, (player.x - 220) * 0.3));
+        const shiftY = (player.y - 250) * 0.18;
+        defenders.forEach((defender, index) => {
+          const pressPosition = pressers.indexOf(index);
+          if (pressPosition >= 0) {
+            const side = pressPosition === 0 ? -1 : 1;
+            moveToward(defender, player.x + side * 22, player.y + side * 20, defender.speed * 1.3, dt);
+          } else {
+            returnToFormation(defender, shiftX, shiftY, dt);
+          }
+        });
+        const challenger = defenders.reduce((nearest, defender) =>
+          Math.hypot(defender.x - player.x, defender.y - player.y) < Math.hypot(nearest.x - player.x, nearest.y - player.y) ? defender : nearest
+        );
+        if (possessionGrace === 0 && Math.hypot(challenger.x - player.x, challenger.y - player.y) < 34) {
+          rivalCarrier = defenders.indexOf(challenger);
+          possession = 'rival';
+          possessionGrace = 0;
+          ball.loose = false;
+        }
+      } else if (possession === 'rival') {
+        const carrier = defenders[rivalCarrier];
+        const supporters = nearestRivalIndices(carrier.x, carrier.y, 2, rivalCarrier);
+        const shiftX = Math.max(-80, Math.min(100, (carrier.x - 220) * 0.3));
+        const shiftY = (carrier.y - 250) * 0.18;
+        defenders.forEach((support, index) => {
+          if (index === rivalCarrier) return;
+          const supportPosition = supporters.indexOf(index);
+          if (supportPosition >= 0) {
+            const side = supportPosition === 0 ? -1 : 1;
+            moveToward(support, carrier.x + 70, carrier.y + side * 60, support.speed, dt);
+          } else {
+            returnToFormation(support, shiftX, shiftY, dt);
+          }
+        });
+      } else {
+        if (ball.z < 28 && Math.hypot(player.x - ball.x, player.y - ball.y) < 28) {
+          takeBallForPlayer();
+        } else {
+          const chasers = new Set(nearestRivalIndices(ball.x, ball.y, 2));
+          defenders.forEach((defender, index) => {
+            if (chasers.has(index)) moveToward(defender, ball.x, ball.y, defender.speed * 1.3, dt);
+            else returnToFormation(defender, 0, 0, dt);
+          });
+          const interceptor = defenders.find(defender =>
+            ball.z < 28 && Math.hypot(defender.x - ball.x, defender.y - ball.y) < defender.r + ball.r + 5
+          );
+          if (interceptor) {
+            rivalCarrier = defenders.indexOf(interceptor);
+            possession = 'rival';
+            possessionGrace = 0;
+            ball.loose = false;
+          }
+        }
+      }
+      if (possession === 'player') {
+        const supportY = Math.max(70, Math.min(430, player.y + (player.y < 250 ? 80 : -80)));
+        moveToward(teammate, Math.min(665, player.x + 95), supportY, teammate.speed, dt);
+      } else if (possession === 'rival') {
+        const carrier = defenders[rivalCarrier];
+        const interceptY = Math.max(65, Math.min(435, carrier.y + (teammate.y < carrier.y ? -18 : 18)));
+        moveToward(teammate, carrier.x + 14, interceptY, teammate.speed * 1.25, dt);
+      } else {
+        moveToward(teammate, ball.x, ball.y, teammate.speed * 1.2, dt);
+        if (ball.z < 28 && Math.hypot(teammate.x - ball.x, teammate.y - ball.y) < 30) takeBallForPlayer();
+      }
+      cameraX += (player.x - cameraX) * Math.min(1, dt * 3.5);
+      if (timeLeft <= 0) {
+        ended = true;
+        keys.clear();
+        replayButton = document.createElement('button');
+        replayButton.className = 'football-restart';
+        replayButton.textContent = 'PLAY AGAIN';
+        replayButton.addEventListener('click', restart);
+        stage.appendChild(replayButton);
+      }
+    }
+    draw();
+    frame = requestAnimationFrame(loop);
+  }
+
+  function draw() {
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, '#78b9df');
+    sky.addColorStop(0.44, '#c7e4ee');
+    sky.addColorStop(0.45, '#314354');
+    sky.addColorStop(1, '#17251d');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawStands();
+
+    const left = 45, right = 755, near = 45, far = 455;
+    for (let x = left, stripe = 0; x < right; x += 71, stripe++) {
+      const end = Math.min(right, x + 71);
+      fillWorld([
+        [x, near, 0], [end, near, 0], [end, far, 0], [x, far, 0]
+      ], stripe % 2 ? '#237344' : '#2b8650');
+    }
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(244,255,247,.88)';
+    strokeWorld([[left, near, 0], [right, near, 0], [right, far, 0], [left, far, 0], [left, near, 0]]);
+    strokeWorld([[400, near, 0], [400, far, 0]]);
+    strokeWorld([[655, 150, 0], [755, 150, 0], [755, 350, 0], [655, 350, 0], [655, 150, 0]]);
+    strokeWorld([[705, 195, 0], [755, 195, 0], [755, 305, 0], [705, 305, 0], [705, 195, 0]]);
+    strokeWorld([[45, 190, 0], [95, 190, 0], [95, 310, 0], [45, 310, 0]]);
+    strokeWorld([[45, 150, 0], [145, 150, 0], [145, 350, 0], [45, 350, 0]]);
+    const centerCircle = [];
+    for (let i = 0; i <= 48; i++) {
+      const angle = i / 48 * Math.PI * 2;
+      centerCircle.push([400 + Math.cos(angle) * 62, 250 + Math.sin(angle) * 62, 0]);
+    }
+    strokeWorld(centerCircle);
+    drawGoal(755, 190, 310);
+    drawGoal(45, 190, 310);
+
+    const entities = [
+      ...defenders.map(defender => ({entity: defender, type: 'player'})),
+      {entity: playerKeeper, type: 'player'},
+      {entity: rivalKeeper, type: 'player'},
+      {entity: teammate, type: 'player'},
+      {entity: player, type: 'player'},
+      {entity: ball, type: 'ball'}
+    ];
+    entities.sort((a, b) => project(b.entity.x, b.entity.y, 0).depth - project(a.entity.x, a.entity.y, 0).depth);
+    entities.forEach(item => {
+      if (item.type === 'ball') drawBall();
+      else drawPlayer(item.entity);
+    });
+
+    const ballStatus = possession === 'player' ? 'BALL: YOU' : possession === 'rival' ? 'BALL: RIVALS' : 'BALL: LOOSE';
+    hud.textContent = `YOU ${score} - ${rivalScore} RIVALS   ${Math.ceil(timeLeft)}s   ${ballStatus}   2V2   MOVE: WASD / ARROWS   SPACE: SHOOT / TACKLE`;
+    if (ended) {
+      ctx.fillStyle = 'rgba(17,17,22,.72)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.font = '900 42px Arial';
+      ctx.fillText('FULL TIME', 400, 220);
+      ctx.font = '900 26px Arial';
+      ctx.fillText(`FINAL ${score} - ${rivalScore}`, 400, 265);
+      ctx.textAlign = 'start';
+    }
+  }
+
+  function project(x, y, z) {
+    const camera = {x: cameraX - 340, y: -250, z: 370};
+    const target = {x: cameraX + 240, y: 250, z: 0};
+    const dx = target.x - camera.x, dy = target.y - camera.y, dz = target.z - camera.z;
+    const length = Math.hypot(dx, dy, dz);
+    const fx = dx / length, fy = dy / length, fz = dz / length;
+    const rightLength = Math.hypot(fx, fy);
+    const rx = fy / rightLength, ry = -fx / rightLength;
+    const ux = ry * fz, uy = -rx * fz, uz = rx * fy - ry * fx;
+    const px = x - camera.x, py = y - camera.y, pz = z - camera.z;
+    const depth = px * fx + py * fy + pz * fz;
+    if (depth <= 1) return null;
+    const focal = 650;
+    return {
+      x: canvas.width * 0.5 + (px * rx + py * ry) * focal / depth,
+      y: canvas.height * 0.52 - (px * ux + py * uy + pz * uz) * focal / depth,
+      depth,
+      scale: focal / depth
+    };
+  }
+
+  function cameraMovementBasis() {
+    const dx = (cameraX + 240) - (cameraX - 340);
+    const dy = 250 - (-250);
+    const length = Math.hypot(dx, dy);
+    const forward = {x: dx / length, y: dy / length};
+    return {
+      forward,
+      right: {x: forward.y, y: -forward.x}
+    };
+  }
+
+  function fillWorld(points, color) {
+    const projected = points.map(point => project(point[0], point[1], point[2]));
+    if (projected.some(point => !point)) return;
+    ctx.beginPath();
+    ctx.moveTo(projected[0].x, projected[0].y);
+    projected.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function strokeWorld(points) {
+    const projected = points.map(point => project(point[0], point[1], point[2]));
+    if (projected.some(point => !point)) return;
+    ctx.beginPath();
+    ctx.moveTo(projected[0].x, projected[0].y);
+    projected.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.stroke();
+  }
+
+  function drawStands() {
+    ctx.fillStyle = '#263646';
+    ctx.beginPath();
+    ctx.moveTo(0, 115); ctx.lineTo(800, 95); ctx.lineTo(800, 235); ctx.lineTo(0, 250);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#7a3140';
+    ctx.beginPath();
+    ctx.moveTo(0, 178); ctx.lineTo(800, 158); ctx.lineTo(800, 174); ctx.lineTo(0, 194);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#d8d1b3';
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 66; col++) {
+        const x = col * 13 + (row % 2) * 5;
+        const y = 124 + row * 12 + (x / 800) * 5;
+        ctx.fillStyle = ['#d9d2b6', '#e7aa65', '#a8d0d0', '#8e9ca8'][((col * 7 + row * 3) % 4)];
+        ctx.fillRect(x, y, 4, 5);
+      }
+    }
+  }
+
+  function drawGoal(x, top, bottom) {
+    const backX = x === 755 ? 785 : 15;
+    const points = [
+      [x, top, 0], [x, bottom, 0], [x, bottom, 58], [x, top, 58]
+    ];
+    const screen = points.map(point => project(point[0], point[1], point[2]));
+    if (screen.some(point => !point)) return;
+    ctx.fillStyle = 'rgba(235,246,242,.12)';
+    ctx.beginPath();
+    ctx.moveTo(screen[0].x, screen[0].y);
+    screen.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.52)';
+    ctx.lineWidth = 1;
+    for (let y = top + 20; y < bottom; y += 20) strokeWorld([[x, y, 0], [backX, y, 0]]);
+    for (let y = top + 20; y < bottom; y += 20) strokeWorld([[x, y, 58], [backX, y, 45]]);
+    for (let t = 0; t <= 1; t += 0.2) {
+      const y = top + (bottom - top) * t;
+      strokeWorld([[x, y, 0], [backX, y, 0]]);
+    }
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 4;
+    strokeWorld([[x, top, 0], [x, top, 58], [x, bottom, 58], [x, bottom, 0]]);
+    strokeWorld([[x, top, 58], [x, bottom, 58]]);
+  }
+
+  function drawPlayer(entity) {
+    const foot = project(entity.x, entity.y, 0);
+    const waist = project(entity.x, entity.y, 21);
+    const shoulders = project(entity.x, entity.y, 38);
+    const head = project(entity.x, entity.y, 48);
+    if (!foot || !waist || !shoulders || !head) return;
+    const s = foot.scale * (entity.keeper ? 1.16 : 1);
+    const phase = animationTime * 13 + entity.phase;
+    const stride = entity.running ? Math.sin(phase) * 5 * s : Math.sin(animationTime * 2.5 + entity.phase) * 0.7 * s;
+    const lift = entity.running ? Math.max(0, Math.sin(phase)) * 2.4 * s : Math.sin(animationTime * 2.5 + entity.phase) * 0.5 * s;
+    const kick = (entity.kick || 0) * 8 * s;
+    ctx.fillStyle = 'rgba(0,0,0,.32)';
+    ctx.beginPath();
+    ctx.ellipse(foot.x, foot.y + 2 * s, 12 * s, 4 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#20252a';
+    ctx.lineWidth = 5 * s;
+    ctx.beginPath();
+    ctx.moveTo(waist.x - 2 * s, waist.y - lift);
+    ctx.lineTo(foot.x - 4 * s + stride + kick, foot.y - lift + Math.max(0, -stride));
+    ctx.moveTo(waist.x + 2 * s, waist.y - lift);
+    ctx.lineTo(foot.x + 4 * s - stride, foot.y - lift + Math.max(0, stride));
+    ctx.moveTo(shoulders.x - 7 * s, shoulders.y + 5 * s - lift);
+    ctx.lineTo(waist.x - 10 * s - stride * 0.35, waist.y + 3 * s - lift);
+    ctx.moveTo(shoulders.x + 7 * s, shoulders.y + 5 * s - lift);
+    ctx.lineTo(waist.x + 10 * s + stride * 0.35, waist.y + 3 * s - lift);
+    ctx.stroke();
+    ctx.fillStyle = entity.color;
+    ctx.strokeStyle = '#192321';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(shoulders.x - 8 * s, shoulders.y + 2 * s - lift);
+    ctx.lineTo(shoulders.x + 8 * s, shoulders.y + 2 * s - lift);
+    ctx.lineTo(waist.x + 6 * s, waist.y - lift);
+    ctx.lineTo(waist.x - 6 * s, waist.y - lift);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(head.x, head.y - lift, 5 * s, 0, Math.PI * 2);
+    ctx.fillStyle = '#e9b995'; ctx.fill(); ctx.strokeStyle = '#312620'; ctx.lineWidth = 1.5 * s; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.7)';
+    ctx.fillRect(shoulders.x - 1.5 * s, shoulders.y + 5 * s - lift, 3 * s, 10 * s);
+    if (entity.keeper) {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(shoulders.x - 10 * s, shoulders.y + 10 * s - lift, 3 * s, 0, Math.PI * 2);
+      ctx.arc(shoulders.x + 10 * s, shoulders.y + 10 * s - lift, 3 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawBall() {
+    const shadow = project(ball.x, ball.y, 0);
+    const spot = project(ball.x, ball.y, ball.z);
+    if (!shadow || !spot) return;
+    ctx.fillStyle = `rgba(0,0,0,${Math.max(.08, .28 - ball.z / 500)})`;
+    ctx.beginPath();
+    ctx.ellipse(shadow.x, shadow.y + 2 * shadow.scale, 8 * shadow.scale, 3 * shadow.scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const radius = Math.max(3, 7 * spot.scale);
+    ctx.beginPath(); ctx.arc(spot.x, spot.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.strokeStyle = '#26312d'; ctx.lineWidth = Math.max(1, spot.scale);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(spot.x, spot.y);
+    ctx.rotate(animationTime * (ball.loose ? 12 : 2));
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const angle = i * Math.PI * 2 / 5 - Math.PI / 2;
+      const x = Math.cos(angle) * radius * 0.36;
+      const y = Math.sin(angle) * radius * 0.36;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#343b3a'; ctx.fill();
+    ctx.restore();
+  }
+
+  window.addEventListener('keydown', keyDown);
+  window.addEventListener('keyup', keyUp);
+  window.addEventListener('blur', clearInputs);
+  document.addEventListener('visibilitychange', clearInputs);
+  draw();
+  frame = requestAnimationFrame(loop);
+  return () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener('keydown', keyDown);
+    window.removeEventListener('keyup', keyUp);
+    window.removeEventListener('blur', clearInputs);
+    document.removeEventListener('visibilitychange', clearInputs);
+    hud.remove();
+    replayButton?.remove();
+  };
 }
