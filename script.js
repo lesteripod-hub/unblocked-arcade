@@ -9,7 +9,11 @@ document.querySelectorAll('.game-card').forEach(card => {
 
 document.getElementById('backButton').addEventListener('click', closeGame);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && modal.classList.contains('open')) closeGame();
+  if (e.key === 'Escape' && modal.classList.contains('open')) {
+    const friendsPanel = stage.querySelector('.tiny-friends-panel');
+    if (friendsPanel && !friendsPanel.hidden) friendsPanel.hidden = true;
+    else closeGame();
+  }
 });
 modal.addEventListener('click', e => { if (e.target === modal) closeGame(); });
 document.getElementById('searchInput').addEventListener('input', e => {
@@ -1472,8 +1476,108 @@ function tinyBlocksGame() {
   });
   stage.appendChild(toolbar);
 
+  const friendCodeKey = 'tinyBlocksFriendCode';
+  const friendListKey = 'tinyBlocksFriendList';
+  const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function createFriendCode() {
+    const bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    return `TB-${Array.from(bytes, value => codeAlphabet[value % codeAlphabet.length]).join('')}`;
+  }
+  let ownFriendCode = localStorage.getItem(friendCodeKey);
+  if (!ownFriendCode) {
+    ownFriendCode = createFriendCode();
+    localStorage.setItem(friendCodeKey, ownFriendCode);
+  }
+  const friendCodes = (localStorage.getItem(friendListKey) || '')
+    .split(',')
+    .filter(code => /^TB-[A-Z0-9]{8}$/.test(code));
+  const friendPanel = document.createElement('section');
+  friendPanel.className = 'tiny-friends-panel';
+  friendPanel.hidden = true;
+  friendPanel.setAttribute('role', 'dialog');
+  friendPanel.setAttribute('aria-modal', 'true');
+  friendPanel.setAttribute('aria-labelledby', 'tinyFriendsTitle');
+  const friendsTitle = document.createElement('h3');
+  friendsTitle.id = 'tinyFriendsTitle';
+  friendsTitle.textContent = 'TINY BLOCKS FRIENDS';
+  const friendsHeader = document.createElement('div');
+  friendsHeader.className = 'tiny-friends-header';
+  const ownCodeLabel = document.createElement('label');
+  ownCodeLabel.className = 'tiny-friends-label';
+  ownCodeLabel.textContent = 'YOUR FRIEND CODE';
+  const ownCode = document.createElement('strong');
+  ownCode.className = 'tiny-friends-code';
+  ownCode.textContent = ownFriendCode;
+  const friendInput = document.createElement('input');
+  friendInput.type = 'text';
+  friendInput.maxLength = 11;
+  friendInput.autocomplete = 'off';
+  friendInput.spellcheck = false;
+  friendInput.placeholder = 'TB-ABCDEFGH';
+  friendInput.setAttribute('aria-label', "Friend's code");
+  const addFriendButton = document.createElement('button');
+  addFriendButton.type = 'button';
+  addFriendButton.textContent = 'SAVE CODE';
+  const closeFriendsButton = document.createElement('button');
+  closeFriendsButton.type = 'button';
+  closeFriendsButton.className = 'tiny-friends-close';
+  closeFriendsButton.textContent = 'CLOSE';
+  const friendStatus = document.createElement('p');
+  friendStatus.className = 'tiny-friends-status';
+  friendStatus.setAttribute('aria-live', 'polite');
+  const friendList = document.createElement('ul');
+  friendList.className = 'tiny-friends-list';
+  const savedFriends = document.createElement('details');
+  savedFriends.className = 'tiny-friends-saved';
+  const savedFriendsSummary = document.createElement('summary');
+  savedFriends.append(savedFriendsSummary, friendList);
+  const friendNote = document.createElement('p');
+  friendNote.className = 'tiny-friends-note';
+  friendNote.textContent = 'Saved locally only; no online connection yet.';
+  function renderFriendCodes() {
+    friendList.replaceChildren();
+    friendCodes.forEach(code => {
+      const item = document.createElement('li');
+      item.textContent = code;
+      friendList.appendChild(item);
+    });
+    savedFriendsSummary.textContent = `SAVED CODES (${friendCodes.length})`;
+    savedFriends.hidden = friendCodes.length === 0;
+  }
+  function saveFriendCode() {
+    const code = friendInput.value.trim().toUpperCase();
+    if (!/^TB-[A-Z0-9]{8}$/.test(code)) {
+      friendStatus.textContent = 'Enter a code in the format TB-ABCDEFGH.';
+      return;
+    }
+    if (code === ownFriendCode) {
+      friendStatus.textContent = "That's your own code.";
+      return;
+    }
+    if (friendCodes.includes(code)) {
+      friendStatus.textContent = 'That code is already saved.';
+      return;
+    }
+    friendCodes.push(code);
+    localStorage.setItem(friendListKey, friendCodes.join(','));
+    friendInput.value = '';
+    friendStatus.textContent = 'Code saved on this device.';
+    renderFriendCodes();
+  }
+  ownCodeLabel.appendChild(ownCode);
+  friendsHeader.append(friendsTitle, closeFriendsButton);
+  friendPanel.append(friendsHeader, ownCodeLabel, friendInput, addFriendButton, friendStatus, friendNote, savedFriends);
+  stage.appendChild(friendPanel);
+  addFriendButton.addEventListener('click', saveFriendCode);
+  friendInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') saveFriendCode();
+  });
+  closeFriendsButton.addEventListener('click', () => { friendPanel.hidden = true; });
+  renderFriendCodes();
+
   function updateStatus() {
-    status.textContent = `FIRST PERSON · Built ${placed} · Broken ${removed}`;
+    status.textContent = `9 FRIENDS · Built ${placed} · Broken ${removed}`;
   }
   function selectBlock(index) {
     selectedBlock = index;
@@ -1614,6 +1718,17 @@ function tinyBlocksGame() {
   }
 
   function keyDown(e) {
+    if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.code === 'Digit9' || e.code === 'Numpad9') {
+      e.preventDefault();
+      if (e.repeat) return;
+      friendPanel.hidden = !friendPanel.hidden;
+      if (!friendPanel.hidden) {
+        if (document.pointerLockElement) document.exitPointerLock();
+        friendInput.focus();
+      }
+      return;
+    }
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault();
     if (e.code === 'Digit1') selectBlock(0);
     if (e.code === 'Digit2') selectBlock(1);
@@ -1697,6 +1812,7 @@ function tinyBlocksGame() {
     window.removeEventListener('keydown', keyDown);
     window.removeEventListener('keyup', keyUp);
     toolbar.remove();
+    friendPanel.remove();
     stage.classList.remove('tiny-world-stage');
   };
 }
