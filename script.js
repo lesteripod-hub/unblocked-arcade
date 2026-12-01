@@ -1433,19 +1433,25 @@ function tinyBlocksGame() {
   const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
   canvas.height = 384;
   canvas.classList.add('tiny-world-canvas');
-  const width = 24, depth = 24, maxHeight = 10;
-  const blockNames = ['Grass', 'Dirt', 'Stone'];
+  const width = 64, depth = 64, maxHeight = 10;
+  const renderRadius = 24, renderRadiusSquared = renderRadius * renderRadius;
+  const blockNames = ['Grass', 'Dirt', 'Stone', 'Sand', 'Wood', 'Brick', 'Snow', 'Gold'];
   const palette = [
     {top: '#9bdf68', x: '#568d43', z: '#70bd53'},
     {top: '#b98352', x: '#75482f', z: '#95613b'},
-    {top: '#c2cbd0', x: '#77828a', z: '#98a3aa'}
+    {top: '#c2cbd0', x: '#77828a', z: '#98a3aa'},
+    {top: '#f1d27b', x: '#b18b3b', z: '#d2ad54'},
+    {top: '#c98955', x: '#7f4b2b', z: '#a66b3c'},
+    {top: '#d87868', x: '#843d36', z: '#b45249'},
+    {top: '#f4fbff', x: '#a8c6d3', z: '#d7e8ee'},
+    {top: '#ffdf76', x: '#a97517', z: '#d6a52c'}
   ];
   const world = Array.from({length: depth}, () =>
     Array.from({length: width}, () => Array(maxHeight).fill(null)));
   const keys = new Set();
   let selectedBlock = 0, frame, lastTime = 0;
   let placed = 0, removed = 0, cameraYaw = 0, cameraPitch = -0.12;
-  const player = {x: 12.5, z: 12.5, jump: 0, jumpVelocity: 0};
+  const player = {x: Math.floor(width / 2) + 0.5, z: Math.floor(depth / 2) + 0.5, jump: 0, jumpVelocity: 0};
 
   function surfaceAt(x, z) {
     return 1 + Math.floor((Math.sin(x * 0.48) + Math.cos(z * 0.39) + 2) / 2);
@@ -1463,7 +1469,6 @@ function tinyBlocksGame() {
   toolbar.className = 'block-toolbar';
   const status = document.createElement('span');
   status.className = 'block-count';
-  toolbar.appendChild(status);
   const blockButtons = blockNames.map((name, index) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -1474,6 +1479,7 @@ function tinyBlocksGame() {
     toolbar.appendChild(button);
     return button;
   });
+  toolbar.appendChild(status);
   stage.appendChild(toolbar);
 
   const friendCodeKey = 'tinyBlocksFriendCode';
@@ -1577,7 +1583,7 @@ function tinyBlocksGame() {
   renderFriendCodes();
 
   function updateStatus() {
-    status.textContent = `9 FRIENDS · Built ${placed} · Broken ${removed}`;
+    status.textContent = `MAP ${width}x${depth} · 1-${blockNames.length} SELECT · 9 FRIENDS · Built ${placed} · Broken ${removed}`;
   }
   function selectBlock(index) {
     selectedBlock = index;
@@ -1642,13 +1648,18 @@ function tinyBlocksGame() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const blocks = [];
-    for (let z = 0; z < depth; z++) {
-      for (let x = 0; x < width; x++) {
+    const minX = Math.max(0, Math.floor(player.x - renderRadius));
+    const maxX = Math.min(width - 1, Math.ceil(player.x + renderRadius));
+    const minZ = Math.max(0, Math.floor(player.z - renderRadius));
+    const maxZ = Math.min(depth - 1, Math.ceil(player.z + renderRadius));
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x + 0.5 - player.x, dz = z + 0.5 - player.z;
+        const distance = dx * dx + dz * dz;
+        if (distance > renderRadiusSquared) continue;
         for (let y = 0; y < maxHeight; y++) {
-          if (getBlock(x, y, z) !== null) {
-            const dx = x + 0.5 - player.x, dz = z + 0.5 - player.z;
-            blocks.push({x, y, z, type: getBlock(x, y, z), distance: dx * dx + dz * dz});
-          }
+          const type = getBlock(x, y, z);
+          if (type !== null) blocks.push({x, y, z, type, distance});
         }
       }
     }
@@ -1730,9 +1741,9 @@ function tinyBlocksGame() {
       return;
     }
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault();
-    if (e.code === 'Digit1') selectBlock(0);
-    if (e.code === 'Digit2') selectBlock(1);
-    if (e.code === 'Digit3') selectBlock(2);
+    const digit = Number(e.code.startsWith('Digit') ? e.code.slice(5) :
+      e.code.startsWith('Numpad') ? e.code.slice(6) : 0);
+    if (digit >= 1 && digit <= blockNames.length) selectBlock(digit - 1);
     if (e.code === 'Space' && !e.repeat && player.jump === 0) player.jumpVelocity = 7.5;
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) keys.add(e.code);
   }
