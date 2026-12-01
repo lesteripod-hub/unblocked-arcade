@@ -375,501 +375,530 @@ function pulseGame() {
 }
 
 function runnerGame() {
-  const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
+  const canvas = makeCanvas(640);
   canvas.height = 420;
   canvas.classList.add('runner-canvas');
+  const gl = canvas.getContext('webgl', { antialias: true });
+  if (!gl) {
+    stage.innerHTML = '<div class="game-overlay"><h2>3D GRAPHICS UNAVAILABLE</h2><p>This browser could not start WebGL.</p></div>';
+    return () => {};
+  }
 
-  const horizon = 112, farDistance = 70;
-  const stageLength = 240;
-  const themes = [
+  const vertexSource = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    uniform mat4 uModel;
+    uniform mat4 uView;
+    uniform mat4 uProjection;
+    varying vec3 vNormal;
+    void main() {
+      vNormal = mat3(uModel) * aNormal;
+      gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+    }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    uniform vec3 uColor;
+    varying vec3 vNormal;
+    void main() {
+      float light = 0.38 + 0.62 * max(dot(normalize(vNormal), normalize(vec3(-0.4, 0.9, 0.7))), 0.0);
+      gl_FragColor = vec4(uColor * light, 1.0);
+    }
+  `;
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error(`Neon Runner shader error: ${error}`);
+    }
+    return shader;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`Neon Runner WebGL link error: ${gl.getProgramInfoLog(program)}`);
+  }
+  gl.useProgram(program);
+
+  const faces = [
+    [[0, 0, 1], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+    [[0, 0, -1], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]],
+    [[1, 0, 0], [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]]],
+    [[-1, 0, 0], [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+    [[0, 1, 0], [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]]],
+    [[0, -1, 0], [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]]
+  ];
+  const cubeVertices = [];
+  faces.forEach(([normal, corners]) => {
+    [0, 1, 2, 0, 2, 3].forEach(index => {
+      cubeVertices.push(...corners[index], ...normal);
+    });
+  });
+  const cubeBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cubeBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cubeVertices), gl.STATIC_DRAW);
+  const positionLocation = gl.getAttribLocation(program, 'aPosition');
+  const normalLocation = gl.getAttribLocation(program, 'aNormal');
+  gl.enableVertexAttribArray(positionLocation);
+  gl.enableVertexAttribArray(normalLocation);
+  gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 24, 0);
+  gl.vertexAttribPointer(normalLocation, 3, gl.FLOAT, false, 24, 12);
+
+  const modelLocation = gl.getUniformLocation(program, 'uModel');
+  const viewLocation = gl.getUniformLocation(program, 'uView');
+  const projectionLocation = gl.getUniformLocation(program, 'uProjection');
+  const colorLocation = gl.getUniformLocation(program, 'uColor');
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) / (near - far), -1,
+      0, 0, 2 * far * near / (near - far), 0
+    ]);
+  }
+  function normalize(vector) {
+    const length = Math.hypot(vector[0], vector[1], vector[2]);
+    return vector.map(value => value / length);
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+  function lookAt(eye, target) {
+    const z = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const x = normalize(cross([0, 1, 0], z));
+    const y = cross(z, x);
+    return new Float32Array([
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+    ]);
+  }
+  function colorVector(hex) {
+    const value = parseInt(hex.slice(1), 16);
+    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255];
+  }
+  function box(x, y, z, width, height, depth, color) {
+    gl.uniformMatrix4fv(modelLocation, false, new Float32Array([
+      width / 2, 0, 0, 0,
+      0, height / 2, 0, 0,
+      0, 0, depth / 2, 0,
+      x, y, z, 1
+    ]));
+    gl.uniform3fv(colorLocation, colorVector(color));
+    gl.drawArrays(gl.TRIANGLES, 0, 36);
+  }
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniformMatrix4fv(projectionLocation, false, perspective(Math.PI / 3.4, canvas.width / canvas.height, 0.1, 70));
+
+  const maxTrainingSpeed = 10;
+  const courses = [
     {
-      name: 'Chocolate Cavern',
-      sky: ['#192338', '#364b60', '#17202c'],
-      wall: '#49331f', wallSeam: 'rgba(205, 157, 101, .26)', course: '#72583b',
-      keyFront: '#59432d', keyTopA: '#c2a880', keyTopB: '#b69a70',
-      keyLine: '#755c3e', courseEdge: '#d3b88a', letter: 'rgba(62, 47, 31, .75)',
-      obstacle: ['#edc16e', '#e65f4c', '#873b32'],
-      boost: ['#fff3a6', '#f38cbe', '#a8437a']
+      name: 'Candy Climb',
+      sky: '#17202d', floor: '#49331f', platform: '#d0b38b', hazard: '#ed684d', portal: '#f38cbe',
+      start: { x: 0, y: 0.5, z: 5 }, goal: { x: 0, y: 1, z: -16 },
+      platforms: [
+        { x: 0, y: 0.25, z: 5, w: 6, h: 0.5, d: 7 },
+        { x: 0, y: 0.75, z: -2, w: 4.5, h: 0.5, d: 4 },
+        { x: 2, y: 1, z: -6, w: 4, h: 0.5, d: 4 },
+        { x: -2, y: 1.15, z: -10, w: 4, h: 0.5, d: 4, checkpoint: true },
+        { x: 0, y: 0.75, z: -16, w: 6, h: 0.5, d: 5, finish: true }
+      ],
+      hazards: [
+        { x: 0, y: 1.55, z: -2, w: 1, h: 1.1, d: 1 },
+        { x: 2, y: 1.8, z: -6, w: 1, h: 1.1, d: 1 }
+      ]
     },
     {
-      name: 'Candy Kingdom',
-      sky: ['#492650', '#bd7194', '#583452'],
-      wall: '#754362', wallSeam: 'rgba(255, 215, 232, .38)', course: '#a96583',
-      keyFront: '#82445d', keyTopA: '#ffd5e3', keyTopB: '#f4b4d2',
-      keyLine: '#98546c', courseEdge: '#ffe1ef', letter: 'rgba(89, 43, 66, .8)',
-      obstacle: ['#b8f5f0', '#7dd5cf', '#328f96'],
-      boost: ['#fff3a6', '#ffac49', '#d06e36'],
-      sprinkles: ['#ffec8a', '#a9f3c8', '#f2efff']
+      name: 'Neon Steps',
+      sky: '#111b35', floor: '#243c67', platform: '#54d8e6', hazard: '#ff5b83', portal: '#a796ff',
+      start: { x: 0, y: 0.5, z: 5 }, goal: { x: 1, y: 1.75, z: -21 },
+      platforms: [
+        { x: 0, y: 0.25, z: 5, w: 6, h: 0.5, d: 7 },
+        { x: -2, y: 0.75, z: -1, w: 3.4, h: 0.5, d: 3.2 },
+        { x: 2, y: 1, z: -6, w: 3.4, h: 0.5, d: 3.2 },
+        { x: 0, y: 1.25, z: -11, w: 4, h: 0.5, d: 3.6, checkpoint: true },
+        { x: -2, y: 1.55, z: -16, w: 3.4, h: 0.5, d: 3.2 },
+        { x: 1, y: 1.5, z: -21, w: 5, h: 0.5, d: 4.5, finish: true }
+      ],
+      hazards: [
+        { x: -2, y: 1.55, z: -1, w: 0.9, h: 1, d: 0.9 },
+        { x: 2, y: 1.85, z: -6, w: 0.9, h: 1, d: 0.9 },
+        { x: -2, y: 2.25, z: -16, w: 0.9, h: 1, d: 0.9 }
+      ]
+    },
+    {
+      name: 'Sky Blocks',
+      sky: '#39245d', floor: '#624078', platform: '#ffb2dc', hazard: '#ff725e', portal: '#ffcf58',
+      start: { x: 0, y: 0.5, z: 5 }, goal: { x: -1, y: 2.5, z: -26 },
+      platforms: [
+        { x: 0, y: 0.25, z: 5, w: 6, h: 0.5, d: 7 },
+        { x: 2, y: 0.9, z: -1, w: 3.4, h: 0.5, d: 3.2 },
+        { x: -2, y: 1.3, z: -6, w: 3.4, h: 0.5, d: 3.2 },
+        { x: 1.5, y: 1.7, z: -11, w: 3.6, h: 0.5, d: 3.4, checkpoint: true },
+        { x: -2, y: 2, z: -17, w: 3.4, h: 0.5, d: 3.2 },
+        { x: 2, y: 2.2, z: -22, w: 3.4, h: 0.5, d: 3.2 },
+        { x: -1, y: 2.25, z: -27, w: 5.5, h: 0.5, d: 4.5, finish: true }
+      ],
+      hazards: [
+        { x: 2, y: 1.7, z: -1, w: 0.9, h: 1, d: 0.9 },
+        { x: 1.5, y: 2.5, z: -11, w: 0.9, h: 1, d: 0.9 },
+        { x: -1, y: 3.05, z: -27, w: 0.9, h: 1, d: 0.9 }
+      ]
     }
   ];
-  let lane, jump, jumpVelocity, obstacles, distance, score, running, gameOver;
-  let boosts, speedBoosts, nextBoostSpawn, boostFlash;
-  let frame, lastTime, prompt, stage;
+  const portalXs = [-7, 0, 7];
+  const treadmill = { x: -6, z: 2 };
+  const keys = new Set();
+  let inLobby = true, currentLevel = 1, player, checkpoint, moveAmount = 0;
+  let frame, lastTime = 0, statusMessage = '', statusUntil = 0;
+  const savedTrainingSpeed = Number(localStorage.getItem('neonRunnerTrainingSpeed'));
+  let trainingSpeed = Number.isFinite(savedTrainingSpeed)
+    ? Math.max(0, Math.min(maxTrainingSpeed, Math.floor(savedTrainingSpeed)))
+    : 0;
+  const savedUnlockedLevel = Number(localStorage.getItem('neonRunnerUnlockedLevel'));
+  let unlockedLevel = Number.isFinite(savedUnlockedLevel)
+    ? Math.max(1, Math.min(courses.length, Math.floor(savedUnlockedLevel)))
+    : 1;
+  let animationTime = 0;
+  const hud = document.createElement('div');
+  hud.className = 'runner-hud';
+  stage.appendChild(hud);
 
-  function currentTheme() {
-    return themes[(stage - 1) % themes.length];
+  function currentCourse() {
+    return courses[currentLevel - 1];
   }
 
-  function reset() {
-    lane = 0;
-    jump = 0;
-    jumpVelocity = 0;
-    obstacles = [];
-    boosts = [];
-    distance = 0;
-    score = 0;
-    speedBoosts = 0;
-    nextBoostSpawn = 0;
-    boostFlash = 0;
-    gameOver = false;
-    running = true;
-    lastTime = 0;
-    prompt?.remove();
-    frame = requestAnimationFrame(loop);
-    draw();
+  function showStatus(message, duration = 2600) {
+    statusMessage = message;
+    statusUntil = animationTime + duration;
   }
 
-  function start() {
-    if (!running && !gameOver) reset();
+  function drawPlayer(x, z, footY, phase, moving) {
+    const stride = moving ? Math.sin(phase) * 0.22 : 0;
+    box(x - 0.2 + stride, footY + 0.42, z, 0.28, 0.82, 0.3, '#202a36');
+    box(x + 0.2 - stride, footY + 0.42, z, 0.28, 0.82, 0.3, '#202a36');
+    box(x, footY + 1.28, z, 0.74, 0.9, 0.42, '#176f9d');
+    box(x - 0.52, footY + 1.3 - stride * 0.5, z, 0.25, 0.83, 0.28, '#d6a27d');
+    box(x + 0.52, footY + 1.3 + stride * 0.5, z, 0.25, 0.83, 0.28, '#d6a27d');
+    box(x, footY + 2.05, z, 0.55, 0.62, 0.48, '#d6a27d');
+    box(x, footY + 2.34, z - 0.01, 0.58, 0.18, 0.5, '#5b3b2b');
+  }
+
+  function drawTreadmill(x, z, time) {
+    box(x, 0.08, z, 4.2, 0.3, 4.8, '#17202d');
+    box(x, 0.25, z, 3.7, 0.08, 4.35, '#3c4855');
+    for (let stripe = 0; stripe < 7; stripe++) {
+      const stripeZ = z - 2.02 + ((stripe * 0.62 + time * 0.003) % 4.05);
+      box(x, 0.3, stripeZ, 3.4, 0.025, 0.045, '#82909a');
+    }
+    box(x - 1.48, 0.56, z - 2.18, 0.1, 0.62, 0.1, '#303943');
+    box(x + 1.48, 0.56, z - 2.18, 0.1, 0.62, 0.1, '#303943');
+    box(x, 0.91, z - 2.18, 3.1, 0.5, 0.14, '#303943');
+    box(x, 0.96, z - 2.27, 1.7, 0.22, 0.06, '#50e6f2');
+    box(x - 1.82, 0.02, z + 1.9, 0.2, 0.12, 0.3, '#ff4fc8');
+    box(x + 1.82, 0.02, z + 1.9, 0.2, 0.12, 0.3, '#ff4fc8');
+  }
+
+  function drawLobby(now) {
+    box(0, -0.55, 0, 30, 1.1, 32, '#252d3b');
+    for (let z = -12, row = 0; z <= 12; z += 4, row++) {
+      for (let x = -12, column = 0; x <= 12; x += 4, column++) {
+        box(x, 0.015, z, 3.82, 0.06, 3.82,
+          (row + column) % 2 ? '#344050' : '#2c3747');
+      }
+    }
+    box(-14.6, 1.4, 0, 0.6, 2.8, 32, '#17202d');
+    box(14.6, 1.4, 0, 0.6, 2.8, 32, '#17202d');
+    box(0, 1.4, 15.8, 30, 2.8, 0.6, '#17202d');
+    box(-10.2, 0.6, 0, 0.12, 0.12, 28, '#50e6f2');
+    box(10.2, 0.6, 0, 0.12, 0.12, 28, '#ff4fc8');
+
+    drawTreadmill(treadmill.x, treadmill.z, now);
+    portalXs.forEach((x, index) => {
+      const available = index + 1 <= unlockedLevel;
+      const color = available ? courses[index].portal : '#555b68';
+      const z = -7;
+      box(x, 0.2, z, 4.2, 0.4, 1, '#17202d');
+      box(x - 1.65, 1.9, z, 0.3, 3.8, 0.38, color);
+      box(x + 1.65, 1.9, z, 0.3, 3.8, 0.38, color);
+      box(x, 3.75, z, 3.6, 0.3, 0.38, color);
+      box(x, 1.95, z + 0.05, 2.9, 3.3, 0.12, available ? '#223148' : '#343840');
+      box(x, 0.56, z - 0.16, 1.4, 0.32, 0.1, color);
+    });
+    drawPlayer(player.x, player.z, player.y, now * 0.006, moveAmount > 0);
+  }
+
+  function drawCourse(now) {
+    const course = courses[currentLevel - 1];
+    box(0, -7, -11, 48, 0.6, 58, '#171c2a');
+    box(-6.3, 0.8, -11, 0.16, 1.6, 34, course.portal);
+    box(6.3, 0.8, -11, 0.16, 1.6, 34, course.portal);
+    course.platforms.forEach(platform => {
+      box(platform.x, platform.y - 0.08, platform.z, platform.w, platform.h + 0.16,
+        platform.d, '#243145');
+      box(platform.x, platform.y + 0.04, platform.z, platform.w - 0.12,
+        platform.h * 0.65, platform.d - 0.12, platform.color || course.platform);
+      if (platform.checkpoint) {
+        box(platform.x, platform.y + platform.h * 0.5 + 0.1, platform.z,
+          0.9, 0.12, 0.9, '#b7ff32');
+      }
+    });
+    course.hazards.forEach(hazard => {
+      box(hazard.x, hazard.y, hazard.z, hazard.w, hazard.h, hazard.d, course.hazard);
+      box(hazard.x, hazard.y + hazard.h * 0.52, hazard.z,
+        hazard.w * 0.45, 0.08, hazard.d * 1.04, '#fff3a6');
+    });
+    const goal = course.goal;
+    box(goal.x - 1.8, goal.y + 1.7, goal.z, 0.25, 3.4, 0.35, course.portal);
+    box(goal.x + 1.8, goal.y + 1.7, goal.z, 0.25, 3.4, 0.35, course.portal);
+    box(goal.x, goal.y + 3.35, goal.z, 3.8, 0.25, 0.35, course.portal);
+    box(goal.x, goal.y + 1.65, goal.z + 0.06, 3.1, 3, 0.12, '#24404a');
+    drawPlayer(player.x, player.z, player.y, now * (0.008 + trainingSpeed * 0.0004), moveAmount > 0);
+  }
+
+  function drawWorld(now) {
+    const sky = inLobby ? '#17202d' : courses[currentLevel - 1].sky;
+    gl.clearColor(...colorVector(sky), 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(viewLocation, false, lookAt(
+      [player.x * 0.35, player.y + 4.2, player.z + 8],
+      [player.x, player.y + 0.8, player.z - 5]
+    ));
+    if (inLobby) drawLobby(now);
+    else drawCourse(now);
+  }
+
+  function closestPortal() {
+    return portalXs.map((x, index) => ({
+      level: index + 1,
+      x,
+      z: -7,
+      distance: Math.hypot(player.x - x, player.z + 7)
+    })).sort((a, b) => a.distance - b.distance)[0];
+  }
+
+  function train() {
+    if (Math.hypot(player.x - treadmill.x, player.z - treadmill.z) > 4.5) {
+      showStatus('Walk up to the treadmill to train.');
+      return;
+    }
+    if (trainingSpeed >= maxTrainingSpeed) {
+      showStatus('Training speed is already maxed out.');
+      return;
+    }
+    trainingSpeed++;
+    localStorage.setItem('neonRunnerTrainingSpeed', String(trainingSpeed));
+    showStatus(`Treadmill training: starting speed is now ${trainingSpeed}.`);
+  }
+
+  function enterPortal() {
+    const portal = closestPortal();
+    if (portal.distance > 3.8) {
+      showStatus('Walk up to a level gate to enter it.');
+      return;
+    }
+    if (portal.level > unlockedLevel) {
+      showStatus(`Level ${portal.level} is locked. Clear Level ${unlockedLevel} first.`);
+      return;
+    }
+    currentLevel = portal.level;
+    inLobby = false;
+    const start = currentCourse().start;
+    checkpoint = { x: start.x, y: start.y, z: start.z };
+    player = { ...checkpoint, velocity: 0, grounded: true };
+    showStatus(`${currentCourse().name}: reach the glowing exit gate.`);
+  }
+
+  function returnToLobby(message) {
+    inLobby = true;
+    player = { x: treadmill.x, y: 0.32, z: treadmill.z, velocity: 0, grounded: true };
+    checkpoint = { x: player.x, y: player.y, z: player.z };
+    showStatus(message);
+  }
+
+  function completeLevel() {
+    if (currentLevel === unlockedLevel && unlockedLevel < courses.length) {
+      unlockedLevel++;
+      localStorage.setItem('neonRunnerUnlockedLevel', String(unlockedLevel));
+      returnToLobby(`Level ${unlockedLevel} unlocked! Find its gate in the lobby.`);
+    } else {
+      returnToLobby(`Level ${currentLevel} cleared! Choose any unlocked gate in the lobby.`);
+    }
+  }
+
+  function updateLobbyHud() {
+    const portal = closestPortal();
+    const nearTreadmill = Math.hypot(player.x - treadmill.x, player.z - treadmill.z) <= 4.5;
+    const nearPortal = portal.distance <= 3.8;
+    const action = nearTreadmill
+      ? 'Press T at the treadmill to train.'
+      : nearPortal
+        ? `Press E to enter Level ${portal.level}${portal.level > unlockedLevel ? ' (locked)' : ''}.`
+        : 'Walk to the treadmill or a level gate.';
+    const status = animationTime < statusUntil ? `\n${statusMessage}` : '';
+    hud.textContent = `3D LOBBY · SPEED ${trainingSpeed}/${maxTrainingSpeed} · LEVELS ${unlockedLevel}/${courses.length}\nWASD / ARROWS move · Space jump · T train · E enter\nGATES: 1 Candy Climb · 2 Neon Steps · 3 Sky Blocks\n${action}${status}`;
+  }
+
+  function updateCourseHud() {
+    const course = currentCourse();
+    const status = animationTime < statusUntil ? `\n${statusMessage}` : '';
+    hud.textContent = `LEVEL ${currentLevel}/${courses.length} · ${course.name} · SPEED ${Math.round(4 + trainingSpeed * 0.55)}\nWASD / ARROWS move · Space jump · L lobby${status}`;
+  }
+
+  function respawn(message) {
+    player.x = checkpoint.x;
+    player.y = checkpoint.y;
+    player.z = checkpoint.z;
+    player.velocity = 0;
+    player.grounded = true;
+    showStatus(message);
+  }
+
+  function updateMovement(dt) {
+    const left = keys.has('KeyA') || keys.has('ArrowLeft');
+    const right = keys.has('KeyD') || keys.has('ArrowRight');
+    const forward = keys.has('KeyW') || keys.has('ArrowUp');
+    const backward = keys.has('KeyS') || keys.has('ArrowDown');
+    let dx = Number(right) - Number(left);
+    let dz = Number(backward) - Number(forward);
+    moveAmount = Math.hypot(dx, dz);
+    if (moveAmount > 0) {
+      dx /= moveAmount;
+      dz /= moveAmount;
+      const speed = 4 + trainingSpeed * 0.55;
+      player.x += dx * speed * dt;
+      player.z += dz * speed * dt;
+    }
+
+    if (inLobby) {
+      player.x = Math.max(-13, Math.min(13, player.x));
+      player.z = Math.max(-13, Math.min(14, player.z));
+      const onTreadmill = Math.abs(player.x - treadmill.x) < 1.65 &&
+        Math.abs(player.z - treadmill.z) < 2;
+      player.y = onTreadmill ? 0.32 : 0;
+      player.velocity = 0;
+      player.grounded = true;
+      updateLobbyHud();
+      return;
+    }
+
+    player.x = Math.max(-5.8, Math.min(5.8, player.x));
+    player.z = Math.max(-34, Math.min(10, player.z));
+    const previousY = player.y;
+    player.velocity -= 22 * dt;
+    player.y += player.velocity * dt;
+
+    const course = currentCourse();
+    const landing = course.platforms
+      .filter(platform => {
+        const platformTop = platform.y + platform.h / 2;
+        return (
+          Math.abs(player.x - platform.x) < platform.w / 2 - 0.2 &&
+          Math.abs(player.z - platform.z) < platform.d / 2 - 0.2 &&
+          platformTop <= previousY + 0.02 &&
+          platformTop >= player.y
+        );
+      })
+      .sort((a, b) => b.y - a.y)[0];
+    if (player.velocity <= 0 && landing) {
+      player.y = landing.y + landing.h / 2;
+      player.velocity = 0;
+      player.grounded = true;
+      if (landing.checkpoint &&
+          (checkpoint.x !== landing.x || checkpoint.z !== landing.z)) {
+        checkpoint = { x: landing.x, y: player.y, z: landing.z };
+        showStatus('Checkpoint saved!');
+      }
+    } else {
+      player.grounded = false;
+    }
+
+    const hitHazard = course.hazards.some(hazard =>
+      Math.abs(player.x - hazard.x) < hazard.w / 2 + 0.28 &&
+      Math.abs(player.z - hazard.z) < hazard.d / 2 + 0.2 &&
+      player.y < hazard.y + hazard.h / 2 &&
+      player.y + 2.2 > hazard.y - hazard.h / 2
+    );
+    if (hitHazard) {
+      respawn('Ouch! Back to your last checkpoint.');
+    } else if (player.y < -6) {
+      respawn('You fell! Try that jump again.');
+    } else if (player.grounded &&
+        Math.hypot(player.x - course.goal.x, player.z - course.goal.z) < 2.1) {
+      completeLevel();
+    }
+    updateCourseHud();
   }
 
   function keyDown(e) {
-    const controls = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'ArrowUp', 'KeyW', 'Enter'];
-    if (!controls.includes(e.code)) return;
-    e.preventDefault();
-    if (!running && !gameOver) {
-      if (e.code === 'Space' || e.code === 'Enter') start();
+    const movementKeys = [
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
+    ];
+    if (movementKeys.includes(e.code)) {
+      e.preventDefault();
+      keys.add(e.code);
       return;
     }
-    if (e.repeat || gameOver) return;
-    if (e.code === 'ArrowLeft' || e.code === 'KeyA') lane = Math.max(-1, lane - 1);
-    if (e.code === 'ArrowRight' || e.code === 'KeyD') lane = Math.min(1, lane + 1);
-    if ((e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') && jump === 0) {
-      jumpVelocity = 8;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!inLobby && player.grounded && !e.repeat) {
+        player.velocity = 8.5;
+        player.grounded = false;
+      }
+      return;
     }
+    if (e.repeat) return;
+    if (inLobby && e.code === 'KeyT') {
+      train();
+    } else if (inLobby && (e.code === 'KeyE' || e.code === 'Enter')) {
+      enterPortal();
+    } else if (!inLobby && e.code === 'KeyL') {
+      returnToLobby('Back in the lobby. Train or choose an unlocked level.');
+    }
+  }
+
+  function keyUp(e) {
+    keys.delete(e.code);
   }
 
   function loop(now) {
-    if (!running) return;
-    const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
+    animationTime = now;
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.04);
     lastTime = now;
-    const speed = 22 + Math.min(score * 0.025, 12) + speedBoosts;
-    distance += speed * dt;
-    score += dt * 10;
-    boostFlash = Math.max(0, boostFlash - dt);
-    if (distance >= stageLength) {
-      completeStage();
-      return;
-    }
-
-    jumpVelocity -= 20 * dt;
-    jump = Math.max(0, jump + jumpVelocity * dt);
-    if (jump === 0) jumpVelocity = 0;
-
-    obstacles.forEach(obstacle => { obstacle.distance -= speed * dt; });
-    obstacles = obstacles.filter(obstacle => obstacle.distance > -4);
-    if (distance < stageLength - farDistance &&
-        (!obstacles.length || obstacles[0].distance < 45)) {
-      obstacles.push({
-        lane: Math.floor(Math.random() * 3) - 1,
-        distance: farDistance,
-        height: 0.8 + Math.random() * 0.25
-      });
-    }
-
-    boosts.forEach(boost => { boost.distance -= speed * dt; });
-    boosts = boosts.filter(boost => boost.distance > -4);
-    if (distance >= nextBoostSpawn && distance < stageLength - farDistance) {
-      const safeLanes = [-1, 0, 1].filter(boostLane =>
-        !obstacles.some(obstacle => obstacle.lane === boostLane &&
-          Math.abs(obstacle.distance - farDistance) < 15)
-      );
-      const lanes = safeLanes.length ? safeLanes : [-1, 0, 1];
-      boosts.push({
-        lane: lanes[Math.floor(Math.random() * lanes.length)],
-        distance: farDistance
-      });
-      nextBoostSpawn = distance + 58;
-    }
-
-    const collected = boosts.filter(boost =>
-      boost.lane === lane && boost.distance <= 2.2 && boost.distance >= -0.5
-    ).length;
-    if (collected) {
-      speedBoosts += collected;
-      boostFlash = 1.25;
-      boosts = boosts.filter(boost =>
-        boost.lane !== lane || boost.distance > 2.2 || boost.distance < -0.5
-      );
-    }
-
-    const collision = obstacles.some(obstacle =>
-      obstacle.lane === lane && obstacle.distance <= 2.2 && obstacle.distance >= -0.5
-    );
-    if (collision && jump < 0.75) {
-      finish();
-      return;
-    }
-
-    draw();
+    updateMovement(dt);
+    drawWorld(now);
     frame = requestAnimationFrame(loop);
   }
 
-  function finish() {
-    running = false;
-    gameOver = true;
-    prompt = overlay(`<h2>RUN OVER</h2><p>Stage ${stage} · Distance: ${Math.floor(distance)} m</p><button>RUN AGAIN</button>`);
-    prompt.querySelector('button').onclick = reset;
-  }
-
-  function completeStage() {
-    running = false;
-    gameOver = true;
-    prompt = overlay(`<h2>STAGE ${stage} CLEAR!</h2><p>You reached the finish. Ready for the next course?</p><button>NEXT STAGE</button>`);
-    prompt.querySelector('button').onclick = () => {
-      stage++;
-      reset();
-    };
-  }
-
-  function roadHalfWidth(progress) {
-    return 42 + progress * 278;
-  }
-
-  function project(laneIndex, obstacleDistance) {
-    const progress = Math.max(0, Math.min(1, 1 - obstacleDistance / farDistance));
-    const t = Math.pow(progress, 1.7);
-    const y = horizon + t * (canvas.height - horizon - 38);
-    return {
-      x: canvas.width / 2 + laneIndex * roadHalfWidth(t) * 0.56,
-      y,
-      scale: 0.15 + t * 1.15,
-      progress
-    };
-  }
-
-  function drawBox(x, bottom, width, height, depth, colors) {
-    const left = x - width / 2, right = x + width / 2;
-    const top = bottom - height;
-    const inset = depth;
-    ctx.beginPath();
-    ctx.moveTo(left, top);
-    ctx.lineTo(left + inset, top - inset);
-    ctx.lineTo(right + inset, top - inset);
-    ctx.lineTo(right, top);
-    ctx.closePath();
-    ctx.fillStyle = colors[0];
-    ctx.fill();
-    ctx.strokeStyle = '#f3f1eb';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = colors[1];
-    ctx.fillRect(left, top, width, height);
-    ctx.strokeRect(left, top, width, height);
-    ctx.beginPath();
-    ctx.moveTo(right, top);
-    ctx.lineTo(right + inset, top - inset);
-    ctx.lineTo(right + inset, bottom - inset);
-    ctx.lineTo(right, bottom);
-    ctx.closePath();
-    ctx.fillStyle = colors[2];
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  function drawKeyCourse(roadBottom, theme) {
-    const center = canvas.width / 2;
-    const leftAtHorizon = center - 42, rightAtHorizon = center + 42;
-    const leftAtBottom = center - 320, rightAtBottom = center + 320;
-
-    ctx.beginPath();
-    ctx.moveTo(leftAtHorizon, horizon);
-    ctx.lineTo(rightAtHorizon, horizon);
-    ctx.lineTo(rightAtBottom, roadBottom);
-    ctx.lineTo(leftAtBottom, roadBottom);
-    ctx.closePath();
-    ctx.fillStyle = theme.course;
-    ctx.fill();
-
-    [-1, 1].forEach(side => {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(side < 0 ? 0 : canvas.width, 0);
-      ctx.lineTo(side < 0 ? leftAtHorizon : rightAtHorizon, horizon);
-      ctx.lineTo(side < 0 ? leftAtBottom : rightAtBottom, roadBottom);
-      ctx.lineTo(side < 0 ? 0 : canvas.width, roadBottom);
-      ctx.closePath();
-      ctx.clip();
-      ctx.fillStyle = theme.wall;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      for (let y = 16; y < roadBottom; y += 24) {
-        const offset = Math.floor(y / 24) % 2 ? 17 : 0;
-        ctx.strokeStyle = theme.wallSeam;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(canvas.width, y);
-        ctx.stroke();
-        for (let x = offset; x < canvas.width; x += 38) {
-          ctx.beginPath();
-          ctx.moveTo(x, y - 24);
-          ctx.lineTo(x, y);
-          ctx.stroke();
-          if (theme.sprinkles) {
-            ctx.fillStyle = theme.sprinkles[Math.floor(x / 38 + y / 24) % theme.sprinkles.length];
-            ctx.beginPath();
-            ctx.arc(x + 8, y - 12, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-      ctx.restore();
-    });
-
-    const rows = 16, columns = 10;
-    const scroll = (distance * 0.07) % 1;
-    const labels = ['QWERTYUIOP', 'ASDFGHJKL;', 'ZXCVBNM,./'];
-    for (let row = 0; row < rows; row++) {
-      const far = Math.min(1, (row + scroll) / rows);
-      const near = Math.min(1, (row + 1 + scroll) / rows);
-      if (near <= far) continue;
-      const farT = Math.pow(far, 1.65), nearT = Math.pow(near, 1.65);
-      const farY = horizon + farT * (roadBottom - horizon);
-      const nearY = horizon + nearT * (roadBottom - horizon);
-      const farHalf = 42 + far * 278, nearHalf = 42 + near * 278;
-      const frontDepth = Math.max(1, (nearY - farY) * 0.26);
-      for (let column = 0; column < columns; column++) {
-        const leftFar = center - farHalf + farHalf * 2 * column / columns;
-        const rightFar = center - farHalf + farHalf * 2 * (column + 1) / columns;
-        const leftNear = center - nearHalf + nearHalf * 2 * column / columns;
-        const rightNear = center - nearHalf + nearHalf * 2 * (column + 1) / columns;
-        const inset = Math.max(0.7, (nearY - farY) * 0.045);
-
-        ctx.beginPath();
-        ctx.moveTo(leftNear + inset, nearY);
-        ctx.lineTo(rightNear - inset, nearY);
-        ctx.lineTo(rightNear - inset, nearY + frontDepth);
-        ctx.lineTo(leftNear + inset, nearY + frontDepth);
-        ctx.closePath();
-        ctx.fillStyle = theme.keyFront;
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.moveTo(leftFar + inset, farY);
-        ctx.lineTo(rightFar - inset, farY);
-        ctx.lineTo(rightNear - inset, nearY);
-        ctx.lineTo(leftNear + inset, nearY);
-        ctx.closePath();
-        ctx.fillStyle = (row + column) % 2 ? theme.keyTopA : theme.keyTopB;
-        ctx.fill();
-        ctx.strokeStyle = theme.keyLine;
-        ctx.lineWidth = Math.max(0.7, nearT * 1.4);
-        ctx.stroke();
-
-        const label = labels[row % labels.length][column];
-        const keyWidth = (rightNear - leftNear) * 0.42;
-        const fontSize = Math.max(4, Math.min(15, (nearY - farY) * 0.42));
-        ctx.fillStyle = theme.letter;
-        ctx.font = `bold ${fontSize}px Arial`;
-        ctx.textAlign = 'center';
-        ctx.fillText(label, (leftFar + rightFar + leftNear + rightNear) / 4,
-          (farY + nearY) / 2 + fontSize * 0.32, keyWidth);
-      }
-    }
-
-    ctx.strokeStyle = theme.courseEdge;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(leftAtHorizon, horizon);
-    ctx.lineTo(leftAtBottom, roadBottom);
-    ctx.moveTo(rightAtHorizon, horizon);
-    ctx.lineTo(rightAtBottom, roadBottom);
-    ctx.stroke();
-  }
-
-  function drawTreadmill(x, frontY, theme) {
-    const backY = frontY - 90, frontHalf = 88, backHalf = 52;
-    ctx.beginPath();
-    ctx.moveTo(x - frontHalf, frontY);
-    ctx.lineTo(x + frontHalf, frontY);
-    ctx.lineTo(x + backHalf, backY);
-    ctx.lineTo(x - backHalf, backY);
-    ctx.closePath();
-    ctx.fillStyle = '#252b33';
-    ctx.fill();
-    ctx.strokeStyle = '#111820';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(x - frontHalf, frontY);
-    ctx.lineTo(x + frontHalf, frontY);
-    ctx.lineTo(x + frontHalf, frontY + 9);
-    ctx.lineTo(x - frontHalf, frontY + 9);
-    ctx.closePath();
-    ctx.fillStyle = '#111820';
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(x - backHalf + 4, backY + 4);
-    ctx.lineTo(x + backHalf - 4, backY + 4);
-    ctx.lineTo(x + frontHalf - 5, frontY - 3);
-    ctx.lineTo(x - frontHalf + 5, frontY - 3);
-    ctx.closePath();
-    ctx.fillStyle = '#424b55';
-    ctx.fill();
-    ctx.strokeStyle = '#929da5';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#8d9ba4';
-    ctx.lineWidth = 2;
-    for (let stripe = 1; stripe <= 4; stripe++) {
-      const progress = stripe / 5;
-      const y = backY + progress * (frontY - backY);
-      const half = backHalf + progress * (frontHalf - backHalf);
-      ctx.beginPath();
-      ctx.moveTo(x - half + 7, y);
-      ctx.lineTo(x + half - 7, y);
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = theme.courseEdge;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(x - backHalf + 1, backY + 3);
-    ctx.lineTo(x - frontHalf + 2, frontY - 3);
-    ctx.moveTo(x + backHalf - 1, backY + 3);
-    ctx.lineTo(x + frontHalf - 2, frontY - 3);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#202730';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(x - 26, backY + 3);
-    ctx.lineTo(x - 30, backY - 34);
-    ctx.moveTo(x + 26, backY + 3);
-    ctx.lineTo(x + 30, backY - 34);
-    ctx.stroke();
-    ctx.fillStyle = '#202730';
-    ctx.fillRect(x - 42, backY - 60, 84, 26);
-    ctx.fillStyle = theme.boost[1];
-    ctx.fillRect(x - 30, backY - 55, 60, 13);
-    ctx.fillStyle = '#fffdf5';
-    ctx.font = 'bold 10px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('START', x, backY - 39);
-  }
-
-  function draw() {
-    const theme = currentTheme();
-    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    sky.addColorStop(0, theme.sky[0]);
-    sky.addColorStop(0.48, theme.sky[1]);
-    sky.addColorStop(1, theme.sky[2]);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const center = canvas.width / 2;
-    const roadBottom = canvas.height - 30;
-    drawKeyCourse(roadBottom, theme);
-    if (distance < 55) drawTreadmill(center, roadBottom - 2, theme);
-
-    obstacles.sort((a, b) => b.distance - a.distance);
-    obstacles.forEach(obstacle => {
-      const point = project(obstacle.lane, obstacle.distance);
-      const size = 28 * point.scale;
-      drawBox(point.x, point.y, size, size * obstacle.height, size * 0.25,
-        theme.obstacle);
-    });
-
-    boosts.sort((a, b) => b.distance - a.distance);
-    boosts.forEach(boost => {
-      const point = project(boost.lane, boost.distance);
-      const size = 22 * point.scale;
-      drawBox(point.x, point.y, size, size * 0.7, size * 0.22, theme.boost);
-      ctx.fillStyle = '#fffdf5';
-      ctx.font = `900 ${Math.max(5, 9 * point.scale)}px Arial`;
-      ctx.textAlign = 'center';
-      ctx.fillText('+1', point.x, point.y - size * 0.28);
-    });
-
-    const remaining = stageLength - distance;
-    if (remaining <= farDistance) {
-      const goal = project(0, remaining);
-      const size = 94 * goal.scale;
-      drawBox(goal.x, goal.y, size, 12 * goal.scale, 8 * goal.scale,
-        ['#d3ed75', '#93d935', '#559229']);
-      ctx.fillStyle = '#eaffaa';
-      ctx.font = `900 ${Math.max(8, 12 * goal.scale)}px Arial`;
-      ctx.textAlign = 'center';
-      ctx.fillText('FINISH', goal.x, goal.y - 14 * goal.scale);
-    }
-
-    const playerX = center + lane * roadHalfWidth(1) * 0.56;
-    const playerY = roadBottom - 8 - jump * 34;
-    const runCycle = Math.round(Math.sin(distance * 1.1) * 3);
-    ctx.fillStyle = 'rgba(0, 0, 0, .35)';
-    ctx.beginPath();
-    ctx.ellipse(playerX, roadBottom - 3, 25 - jump * 2, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1d2832';
-    ctx.fillRect(playerX - 11 + runCycle, playerY - 19, 9, 19);
-    ctx.fillRect(playerX + 2 - runCycle, playerY - 19, 9, 19);
-    ctx.fillStyle = '#182431';
-    ctx.fillRect(playerX - 13 + runCycle, playerY - 3, 11, 4);
-    ctx.fillRect(playerX + 2 - runCycle, playerY - 3, 11, 4);
-    ctx.fillStyle = '#176f9d';
-    ctx.fillRect(playerX - 13, playerY - 47, 26, 28);
-    ctx.fillStyle = '#d6a27d';
-    ctx.fillRect(playerX - 20, playerY - 45 - runCycle, 7, 23);
-    ctx.fillRect(playerX + 13, playerY - 45 + runCycle, 7, 23);
-    ctx.fillRect(playerX - 10, playerY - 68, 20, 19);
-    ctx.fillStyle = '#5b3b2b';
-    ctx.fillRect(playerX - 10, playerY - 69, 20, 5);
-    ctx.fillRect(playerX - 10, playerY - 64, 4, 7);
-
-    ctx.fillStyle = '#fff4da';
-    ctx.font = '900 20px Arial';
-    ctx.textAlign = 'left';
-    ctx.fillText(`STAGE ${stage} · ${theme.name}`, 18, 28, 430);
-    ctx.font = '700 14px Arial';
-    const speed = 22 + Math.min(score * 0.025, 12) + speedBoosts;
-    ctx.fillText(`${Math.floor(distance)} / ${stageLength} m · SPEED ${Math.floor(speed)}`, 18, 48);
-    if (boostFlash > 0) {
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#fff3a6';
-      ctx.font = '900 18px Arial';
-      ctx.fillText('SPEED +1!', canvas.width - 18, 30);
-    }
-    ctx.font = '700 12px Arial';
-    ctx.textAlign = 'left';
-    ctx.fillText('A/D OR ←/→ MOVE   ·   SPACE / ↑ JUMP   ·   ESC EXIT', 18, canvas.height - 10);
-  }
-
-  stage = 1;
-  lane = 0;
-  jump = 0;
-  jumpVelocity = 0;
-  obstacles = [];
-  boosts = [];
-  distance = 0;
-  score = 0;
-  speedBoosts = 0;
-  nextBoostSpawn = 0;
-  boostFlash = 0;
-  running = false;
-  gameOver = false;
-  prompt = overlay(`<h2>KEYBOARD RUNNER 3D</h2><p>${currentTheme().name}: start on the treadmill, then dodge raised keys and reach the finish.</p><p>Collect candy boosts for +1 speed!</p><p>A/D or ←/→ to move · Space or ↑ to jump</p><button>START RUN</button>`);
-  prompt.querySelector('button').onclick = start;
-  draw();
-
+  player = { x: treadmill.x, y: 0.32, z: treadmill.z, velocity: 0, grounded: true };
+  checkpoint = { x: player.x, y: player.y, z: player.z };
   window.addEventListener('keydown', keyDown);
+  window.addEventListener('keyup', keyUp);
+  updateLobbyHud();
+  frame = requestAnimationFrame(loop);
   return () => {
-    running = false;
+    keys.clear();
     cancelAnimationFrame(frame);
     window.removeEventListener('keydown', keyDown);
-    prompt?.remove();
+    window.removeEventListener('keyup', keyUp);
+    hud.remove();
+    gl.deleteBuffer(cubeBuffer);
+    gl.deleteProgram(program);
   };
 }
 
@@ -878,7 +907,6 @@ function tinyBlocksGame() {
   const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
   canvas.height = 384;
   canvas.classList.add('tiny-world-canvas');
-
   const width = 24, depth = 24, maxHeight = 10;
   const blockNames = ['Grass', 'Dirt', 'Stone'];
   const palette = [
@@ -889,15 +917,13 @@ function tinyBlocksGame() {
   const world = Array.from({length: depth}, () =>
     Array.from({length: width}, () => Array(maxHeight).fill(null)));
   const keys = new Set();
-  const hitFaces = [];
-  let selectedBlock = 0, running = false, frame, lastTime = 0;
-  let placed = 0, removed = 0, prompt, cameraYaw = Math.PI / 4;
-  const player = {x: 12.5, z: 12.5, ground: 1, jump: 0, jumpVelocity: 0};
+  let selectedBlock = 0, frame, lastTime = 0;
+  let placed = 0, removed = 0, cameraYaw = 0, cameraPitch = -0.12;
+  const player = {x: 12.5, z: 12.5, jump: 0, jumpVelocity: 0};
 
   function surfaceAt(x, z) {
     return 1 + Math.floor((Math.sin(x * 0.48) + Math.cos(z * 0.39) + 2) / 2);
   }
-
   for (let z = 0; z < depth; z++) {
     for (let x = 0; x < width; x++) {
       const surface = surfaceAt(x, z);
@@ -906,7 +932,6 @@ function tinyBlocksGame() {
       }
     }
   }
-  player.ground = surfaceAt(Math.floor(player.x), Math.floor(player.z));
 
   const toolbar = document.createElement('div');
   toolbar.className = 'block-toolbar';
@@ -926,9 +951,8 @@ function tinyBlocksGame() {
   stage.appendChild(toolbar);
 
   function updateStatus() {
-    status.textContent = `Built ${placed} · Broken ${removed}`;
+    status.textContent = `FIRST PERSON · Built ${placed} · Broken ${removed}`;
   }
-
   function selectBlock(index) {
     selectedBlock = index;
     blockButtons.forEach((button, i) => {
@@ -936,190 +960,195 @@ function tinyBlocksGame() {
       button.setAttribute('aria-pressed', String(i === index));
     });
   }
-
   function getBlock(x, y, z) {
     if (x < 0 || x >= width || z < 0 || z >= depth || y < 0 || y >= maxHeight) return null;
     return world[z][x][y];
   }
-
   function groundAt(x, z) {
-    const column = world[z][x];
+    if (x < 0 || x >= width || z < 0 || z >= depth) return 0;
     for (let y = maxHeight - 1; y >= 0; y--) {
-      if (column[y] !== null) return y + 1;
+      if (world[z][x][y] !== null) return y + 1;
     }
     return 0;
   }
-
-  function project(x, z, y) {
-    const dx = x - player.x, dz = z - player.z;
-    const side = dx * Math.cos(cameraYaw) - dz * Math.sin(cameraYaw);
-    const near = dx * Math.sin(cameraYaw) + dz * Math.cos(cameraYaw);
-    return {
-      x: canvas.width / 2 + side * 22,
-      y: canvas.height * 0.55 + near * 11 - y * 27
-    };
+  function cameraEye() {
+    return groundAt(Math.floor(player.x), Math.floor(player.z)) + 1.65 + player.jump;
   }
 
-  function drawFace(points, color, block, normal) {
+  function project(x, y, z) {
+    const eye = cameraEye();
+    const dx = x - player.x, dy = y - eye, dz = z - player.z;
+    const cosYaw = Math.cos(cameraYaw), sinYaw = Math.sin(cameraYaw);
+    const cosPitch = Math.cos(cameraPitch), sinPitch = Math.sin(cameraPitch);
+    const near = dx * sinYaw + dz * cosYaw;
+    const side = dx * cosYaw - dz * sinYaw;
+    const height = dy * cosPitch - near * sinPitch;
+    const depth = dy * sinPitch + near * cosPitch;
+    if (depth < 0.1) return null;
+    const scale = 430 / depth;
+    return {x: canvas.width / 2 + side * scale, y: canvas.height / 2 - height * scale};
+  }
+
+  function drawFace(points, color) {
+    const projected = points.map(point => project(point.x, point.y, point.z));
+    if (projected.some(point => point === null)) return;
+    const xs = projected.map(point => point.x), ys = projected.map(point => point.y);
+    if (Math.max(...xs) < 0 || Math.min(...xs) > canvas.width ||
+        Math.max(...ys) < 0 || Math.min(...ys) > canvas.height) return;
     ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.moveTo(projected[0].x, projected[0].y);
+    projected.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
     ctx.closePath();
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(24, 39, 43, .32)';
+    ctx.strokeStyle = 'rgba(24,39,43,.28)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    hitFaces.push({points, block, normal});
   }
 
-  function drawVoxel(x, y, z, type) {
-    const colors = palette[type];
-    const xDirection = Math.sin(cameraYaw) >= 0 ? 1 : -1;
-    const zDirection = Math.cos(cameraYaw) >= 0 ? 1 : -1;
-    const xEdge = xDirection > 0 ? x + 1 : x;
-    const zEdge = zDirection > 0 ? z + 1 : z;
-    const bottom = y, top = y + 1;
+  function draw() {
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, '#78c8ee');
+    sky.addColorStop(0.58, '#d6f1fa');
+    sky.addColorStop(0.58, '#72a85a');
+    sky.addColorStop(1, '#4d7f3e');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    if (getBlock(x + xDirection, y, z) === null) {
-      drawFace([
-        project(xEdge, z, bottom), project(xEdge, z + 1, bottom),
-        project(xEdge, z + 1, top), project(xEdge, z, top)
-      ], colors.x, {x, y, z}, {x: xDirection, y: 0, z: 0});
+    const blocks = [];
+    for (let z = 0; z < depth; z++) {
+      for (let x = 0; x < width; x++) {
+        for (let y = 0; y < maxHeight; y++) {
+          if (getBlock(x, y, z) !== null) {
+            const dx = x + 0.5 - player.x, dz = z + 0.5 - player.z;
+            blocks.push({x, y, z, type: getBlock(x, y, z), distance: dx * dx + dz * dz});
+          }
+        }
+      }
     }
-    if (getBlock(x, y, z + zDirection) === null) {
-      drawFace([
-        project(x, zEdge, bottom), project(x + 1, zEdge, bottom),
-        project(x + 1, zEdge, top), project(x, zEdge, top)
-      ], colors.z, {x, y, z}, {x: 0, y: 0, z: zDirection});
-    }
-    if (getBlock(x, top, z) === null) {
-      drawFace([
-        project(x, z, top), project(x + 1, z, top),
-        project(x + 1, z + 1, top), project(x, z + 1, top)
-      ], colors.top, {x, y, z}, {x: 0, y: 1, z: 0});
-    }
-  }
+    blocks.sort((a, b) => b.distance - a.distance);
 
-  function drawAvatarBox(x, z, y, size, height, colors) {
-    const x0 = x - size / 2, x1 = x + size / 2;
-    const z0 = z - size / 2, z1 = z + size / 2;
-    const y1 = y + height;
-    const frontX = Math.sin(cameraYaw) >= 0 ? x1 : x0;
-    const frontZ = Math.cos(cameraYaw) >= 0 ? z1 : z0;
-    const px = [
-      project(frontX, z0, y), project(frontX, z1, y),
-      project(frontX, z1, y1), project(frontX, z0, y1)
-    ];
-    const pz = [
-      project(x0, frontZ, y), project(x1, frontZ, y),
-      project(x1, frontZ, y1), project(x0, frontZ, y1)
-    ];
-    [px, pz].forEach((face, index) => {
-      ctx.beginPath();
-      ctx.moveTo(face[0].x, face[0].y);
-      face.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
-      ctx.closePath();
-      ctx.fillStyle = colors[index];
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(24, 39, 43, .35)';
-      ctx.stroke();
+    blocks.forEach(block => {
+      const {x, y, z, type} = block;
+      const colors = palette[type];
+      if (getBlock(x, y, z - 1) === null) {
+        drawFace([{x, y, z}, {x: x + 1, y, z}, {x: x + 1, y: y + 1, z}, {x, y: y + 1, z}], colors.z);
+      }
+      if (getBlock(x, y, z + 1) === null) {
+        drawFace([{x: x + 1, y, z: z + 1}, {x, y, z: z + 1}, {x, y: y + 1, z: z + 1}, {x: x + 1, y: y + 1, z: z + 1}], colors.z);
+      }
+      if (getBlock(x - 1, y, z) === null) {
+        drawFace([{x, y, z: z + 1}, {x, y, z}, {x, y: y + 1, z}, {x, y: y + 1, z: z + 1}], colors.x);
+      }
+      if (getBlock(x + 1, y, z) === null) {
+        drawFace([{x: x + 1, y, z}, {x: x + 1, y, z: z + 1}, {x: x + 1, y: y + 1, z: z + 1}, {x: x + 1, y: y + 1, z}], colors.x);
+      }
+      if (getBlock(x, y + 1, z) === null) {
+        drawFace([{x, y: y + 1, z}, {x: x + 1, y: y + 1, z}, {x: x + 1, y: y + 1, z: z + 1}, {x, y: y + 1, z: z + 1}], colors.top);
+      }
+      if (getBlock(x, y - 1, z) === null) {
+        drawFace([{x, y, z: z + 1}, {x: x + 1, y, z: z + 1}, {x: x + 1, y, z}, {x, y, z}], '#806443');
+      }
     });
-    const top = [project(x0, z0, y1), project(x1, z0, y1), project(x1, z1, y1), project(x0, z1, y1)];
+
+    ctx.strokeStyle = 'rgba(255,255,255,.95)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(top[0].x, top[0].y);
-    top.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
-    ctx.closePath();
-    ctx.fillStyle = colors[2];
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(24, 39, 43, .35)';
+    ctx.moveTo(canvas.width / 2 - 9, canvas.height / 2);
+    ctx.lineTo(canvas.width / 2 + 9, canvas.height / 2);
+    ctx.moveTo(canvas.width / 2, canvas.height / 2 - 9);
+    ctx.lineTo(canvas.width / 2, canvas.height / 2 + 9);
     ctx.stroke();
   }
 
-  function start() {
-    if (running) return;
-    running = true;
-    lastTime = 0;
-    prompt?.remove();
-    frame = requestAnimationFrame(loop);
-    draw();
+  function raycast() {
+    const eye = cameraEye();
+    const cosPitch = Math.cos(cameraPitch), sinPitch = Math.sin(cameraPitch);
+    const dir = {
+      x: Math.sin(cameraYaw) * cosPitch,
+      y: sinPitch,
+      z: Math.cos(cameraYaw) * cosPitch
+    };
+    let px = player.x, py = eye, pz = player.z;
+    let previous = {x: Math.floor(px), y: Math.floor(py), z: Math.floor(pz)};
+    for (let distance = 0; distance < 7; distance += 0.05) {
+      px += dir.x * 0.05;
+      py += dir.y * 0.05;
+      pz += dir.z * 0.05;
+      const cell = {x: Math.floor(px), y: Math.floor(py), z: Math.floor(pz)};
+      if (getBlock(cell.x, cell.y, cell.z) !== null) {
+        return {
+          block: cell,
+          normal: {
+            x: previous.x - cell.x,
+            y: previous.y - cell.y,
+            z: previous.z - cell.z
+          }
+        };
+      }
+      previous = cell;
+    }
+    return null;
   }
 
   function keyDown(e) {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) e.preventDefault();
-    if (!running) return;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault();
     if (e.code === 'Digit1') selectBlock(0);
     if (e.code === 'Digit2') selectBlock(1);
     if (e.code === 'Digit3') selectBlock(2);
-    if (e.code === 'KeyQ' && !e.repeat) cameraYaw -= Math.PI / 4;
-    if (e.code === 'KeyE' && !e.repeat) cameraYaw += Math.PI / 4;
-    if (e.code === 'Space' && !e.repeat && player.jump === 0) {
-      player.jumpVelocity = 7.5;
-    }
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
-      keys.add(e.code);
-    }
+    if (e.code === 'Space' && !e.repeat && player.jump === 0) player.jumpVelocity = 7.5;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) keys.add(e.code);
   }
-
-  function keyUp(e) {
-    keys.delete(e.code);
+  function keyUp(e) { keys.delete(e.code); }
+  function mouseMove(e) {
+    if (document.pointerLockElement !== canvas) return;
+    cameraYaw += e.movementX * 0.0025;
+    cameraPitch = Math.max(-1.25, Math.min(1.25, cameraPitch - e.movementY * 0.0025));
   }
-
-  function blockContextMenu(e) {
-    e.preventDefault();
-  }
-
   function pointerDown(e) {
-    if (!running) return;
     e.preventDefault();
-    const bounds = canvas.getBoundingClientRect();
-    const point = {
-      x: (e.clientX - bounds.left) * canvas.width / bounds.width,
-      y: (e.clientY - bounds.top) * canvas.height / bounds.height
-    };
-    const hit = hitFaces.slice().reverse().find(face => pointInPolygon(point, face.points));
+    if (document.pointerLockElement !== canvas) {
+      canvas.requestPointerLock?.();
+      return;
+    }
+    const hit = raycast();
     if (!hit) return;
-
-    const {x, y, z} = hit.block;
     if (e.button === 2) {
-      world[z][x][y] = null;
+      world[hit.block.z][hit.block.x][hit.block.y] = null;
       removed++;
     } else {
-      const target = {x: x + hit.normal.x, y: y + hit.normal.y, z: z + hit.normal.z};
+      const target = {
+        x: hit.block.x + hit.normal.x,
+        y: hit.block.y + hit.normal.y,
+        z: hit.block.z + hit.normal.z
+      };
       if (target.x < 0 || target.x >= width || target.z < 0 || target.z >= depth ||
           target.y < 0 || target.y >= maxHeight || getBlock(target.x, target.y, target.z) !== null) return;
-      const playerCellX = Math.floor(player.x), playerCellZ = Math.floor(player.z);
-      if (target.x === playerCellX && target.z === playerCellZ &&
-          target.y <= groundAt(playerCellX, playerCellZ)) return;
       world[target.z][target.x][target.y] = selectedBlock;
       placed++;
     }
     updateStatus();
-    draw();
   }
-
-  function pointInPolygon(point, polygon) {
-    let inside = false;
-    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-      const a = polygon[i], b = polygon[j];
-      if ((a.y > point.y) !== (b.y > point.y) &&
-          point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
-    }
-    return inside;
-  }
+  function blockContextMenu(e) { e.preventDefault(); }
 
   function loop(now) {
-    if (!running) return;
     const dt = Math.min((now - (lastTime || now)) / 1000, 0.032);
     lastTime = now;
-    const left = keys.has('ArrowLeft') || keys.has('KeyA');
-    const right = keys.has('ArrowRight') || keys.has('KeyD');
-    const forward = keys.has('ArrowUp') || keys.has('KeyW');
-    const backward = keys.has('ArrowDown') || keys.has('KeyS');
+    const forward = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    const strafe = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    cameraYaw += (keys.has('KeyE') ? 1.8 : 0) * dt;
+    cameraYaw -= (keys.has('KeyQ') ? 1.8 : 0) * dt;
     const speed = 4 * dt;
-    player.x = Math.max(0.5, Math.min(width - 0.5, player.x + (right - left) * speed));
-    player.z = Math.max(0.5, Math.min(depth - 0.5, player.z + (backward - forward) * speed));
-    player.ground = groundAt(Math.floor(player.x), Math.floor(player.z));
+    const dx = (Math.sin(cameraYaw) * forward + Math.cos(cameraYaw) * strafe) * speed;
+    const dz = (Math.cos(cameraYaw) * forward - Math.sin(cameraYaw) * strafe) * speed;
+    const nextX = Math.max(0.5, Math.min(width - 0.5, player.x + dx));
+    const nextZ = Math.max(0.5, Math.min(depth - 0.5, player.z + dz));
+    const currentGround = groundAt(Math.floor(player.x), Math.floor(player.z));
+    const nextGround = groundAt(Math.floor(nextX), Math.floor(nextZ));
+    if (Math.abs(nextGround - currentGround) <= 1 || player.jump > 0) {
+      player.x = nextX;
+      player.z = nextZ;
+    }
     if (player.jump > 0 || player.jumpVelocity > 0) {
       player.jumpVelocity -= 20 * dt;
       player.jump = Math.max(0, player.jump + player.jumpVelocity * dt);
@@ -1129,66 +1158,23 @@ function tinyBlocksGame() {
     frame = requestAnimationFrame(loop);
   }
 
-  function draw() {
-    hitFaces.length = 0;
-    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    sky.addColorStop(0, '#78c8ee');
-    sky.addColorStop(1, '#d6f1fa');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#fff2a6';
-    ctx.beginPath();
-    ctx.arc(535, 56, 23, 0, Math.PI * 2);
-    ctx.fill();
-
-    const blocks = [];
-    for (let z = 0; z < depth; z++) {
-      for (let x = 0; x < width; x++) {
-        for (let y = 0; y < maxHeight; y++) {
-          const type = getBlock(x, y, z);
-          if (type === null) continue;
-          const dx = x + 0.5 - player.x, dz = z + 0.5 - player.z;
-          const near = dx * Math.sin(cameraYaw) + dz * Math.cos(cameraYaw);
-          const screen = project(x + 0.5, z + 0.5, y + 1);
-          if (screen.x < -70 || screen.x > canvas.width + 70 ||
-              screen.y < -70 || screen.y > canvas.height + 70) continue;
-          blocks.push({x, y, z, type, near});
-        }
-      }
-    }
-    blocks.sort((a, b) => a.near - b.near || a.y - b.y);
-    blocks.forEach(block => drawVoxel(block.x, block.y, block.z, block.type));
-
-    const feet = player.ground + player.jump;
-    drawAvatarBox(player.x, player.z, feet, 0.52, 0.62, ['#326b78', '#45b9b2', '#62d1cc']);
-    drawAvatarBox(player.x, player.z, feet + 0.62, 0.38, 0.34, ['#b86848', '#f28a58', '#ffc08d']);
-    const center = project(player.x, player.z, feet + 1.12);
-    ctx.fillStyle = '#17232c';
-    ctx.fillRect(center.x - 5, center.y + 3, 3, 3);
-    ctx.fillRect(center.x + 2, center.y + 3, 3, 3);
-    ctx.fillStyle = '#17232c';
-    ctx.font = '900 15px Arial';
-    ctx.fillText(`BUILT ${placed}  ·  BROKEN ${removed}`, 14, canvas.height - 14);
-  }
-
   canvas.addEventListener('pointerdown', pointerDown);
   canvas.addEventListener('contextmenu', blockContextMenu);
+  document.addEventListener('mousemove', mouseMove);
   window.addEventListener('keydown', keyDown);
   window.addEventListener('keyup', keyUp);
   updateStatus();
-  prompt = overlay('<h2>TINY BLOCKS 3D</h2><p>Build and explore a tiny voxel world.</p><p>WASD move · Space jump · Q/E turn</p><p>Click build · Right-click break</p><button>START BUILDING</button>');
-  prompt.querySelector('button').onclick = start;
   draw();
+  frame = requestAnimationFrame(loop);
 
   return () => {
-    running = false;
     cancelAnimationFrame(frame);
     canvas.removeEventListener('pointerdown', pointerDown);
     canvas.removeEventListener('contextmenu', blockContextMenu);
+    document.removeEventListener('mousemove', mouseMove);
     window.removeEventListener('keydown', keyDown);
     window.removeEventListener('keyup', keyUp);
     toolbar.remove();
-    prompt?.remove();
     stage.classList.remove('tiny-world-stage');
   };
 }
