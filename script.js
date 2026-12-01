@@ -250,14 +250,26 @@ function carsGame() {
   const roadWidth = 18;
   const trafficColors = ['#bb3037', '#d2d7d8', '#376b9c', '#ba9b69', '#78868a'];
   const buildingColors = ['#87949a', '#b6b0a5', '#637b88', '#cfbfaa', '#738188', '#a8bac0'];
-  const player = {x: 0, z: -13, yaw: 0};
+  const player = {x: 0, z: -13, yaw: 0, lap: 0, checkpoint: 0, finished: false, finishOrder: 0};
   const camera = {x: player.x, z: player.z + 8};
+  const raceRoute = [{x: 0, z: -90}, {x: 90, z: -90}, {x: 90, z: 0}, {x: 0, z: 0}];
+  const raceLaps = 3;
+  const checkpointRadius = 15;
+  const raceCars = [
+    {x: -4.7, z: -16, yaw: 0, speed: 20, color: '#cf413b', lap: 0, checkpoint: 0, finished: false, finishOrder: 0},
+    {x: 4.7, z: -16, yaw: 0, speed: 21, color: '#e1b537', lap: 0, checkpoint: 0, finished: false, finishOrder: 0},
+    {x: 0, z: -23, yaw: 0, speed: 22, color: '#416fbd', lap: 0, checkpoint: 0, finished: false, finishOrder: 0}
+  ];
   let speed = 0;
   let distanceTravelled = 0;
   let cityBuildings = [];
   let cityCellX = NaN;
   let cityCellZ = NaN;
   let traffic = [];
+  let raceCountdown = 3;
+  let raceStarted = false;
+  let raceTime = 0;
+  let nextFinishOrder = 1;
   let lastTime = 0;
   let frame = 0;
   let statusMessage = '';
@@ -344,7 +356,63 @@ function carsGame() {
     );
   }
 
+  function advanceRaceProgress(racer) {
+    racer.checkpoint++;
+    if (racer.checkpoint === raceRoute.length) {
+      racer.checkpoint = 0;
+      racer.lap++;
+      if (racer.lap === raceLaps) {
+        racer.finished = true;
+        racer.finishOrder = nextFinishOrder++;
+      }
+    }
+  }
+
+  function updateRaceCar(racer, dt) {
+    if (racer.finished) return;
+    let target = raceRoute[racer.checkpoint];
+    if (Math.hypot(target.x - racer.x, target.z - racer.z) < checkpointRadius) {
+      advanceRaceProgress(racer);
+      if (racer.finished) return;
+      target = raceRoute[racer.checkpoint];
+    }
+    const desiredYaw = Math.atan2(-(target.x - racer.x), -(target.z - racer.z));
+    const angleDelta = Math.atan2(Math.sin(desiredYaw - racer.yaw), Math.cos(desiredYaw - racer.yaw));
+    const turn = Math.max(-2.2 * dt, Math.min(2.2 * dt, angleDelta));
+    racer.yaw += turn;
+    racer.x -= Math.sin(racer.yaw) * racer.speed * dt;
+    racer.z -= Math.cos(racer.yaw) * racer.speed * dt;
+    target = raceRoute[racer.checkpoint];
+    if (Math.hypot(target.x - racer.x, target.z - racer.z) < checkpointRadius) advanceRaceProgress(racer);
+  }
+
+  function raceProgress(racer) {
+    if (racer.finished) return raceLaps * raceRoute.length + 1 - racer.finishOrder / (raceCars.length + 2);
+    const target = raceRoute[racer.checkpoint];
+    const previous = raceRoute[(racer.checkpoint + raceRoute.length - 1) % raceRoute.length];
+    const segmentLength = Math.hypot(target.x - previous.x, target.z - previous.z);
+    const remaining = Math.hypot(target.x - racer.x, target.z - racer.z);
+    return racer.lap * raceRoute.length + racer.checkpoint + Math.max(0, Math.min(0.99, 1 - remaining / segmentLength));
+  }
+
+  function playerPosition() {
+    const progress = raceProgress(player);
+    return 1 + raceCars.filter(racer => raceProgress(racer) > progress).length;
+  }
+
   function update(dt) {
+    if (!raceStarted) {
+      raceCountdown -= dt;
+      if (raceCountdown <= 0) {
+        raceStarted = true;
+        statusMessage = 'GO!';
+        statusUntil = animationTime + 1.4;
+      } else {
+        speed = 0;
+        return;
+      }
+    }
+
     const steering = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
       (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
     const throttle = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) -
@@ -358,7 +426,7 @@ function carsGame() {
     speed = Math.max(-9, Math.min(maxSpeed, speed));
     if (keys.has('Space')) speed *= Math.max(0, 1 - dt * 4);
 
-    const turnRate = 0.22 + Math.min(Math.abs(speed) / 16, 1) * 0.74;
+    const turnRate = 0.45 + Math.min(Math.abs(speed) / 20, 1) * 1.65;
     player.yaw -= steering * turnRate * dt * (speed < -0.5 ? -1 : 1);
     const forwardX = -Math.sin(player.yaw);
     const forwardZ = -Math.cos(player.yaw);
@@ -381,8 +449,15 @@ function carsGame() {
       }
     }
 
+    if (!player.finished) {
+      const checkpoint = raceRoute[player.checkpoint];
+      if (Math.hypot(player.x - checkpoint.x, player.z - checkpoint.z) < checkpointRadius) advanceRaceProgress(player);
+    }
+    raceCars.forEach(racer => updateRaceCar(racer, dt));
+
     if (!inRoad(player.x, player.z) && Math.abs(speed) > 12) speed = Math.sign(speed) * 12;
     distanceTravelled += Math.abs(speed) * dt;
+    if (!player.finished) raceTime += dt;
     traffic.forEach((vehicle, index) => {
       if (vehicle.horizontal) vehicle.x += vehicle.direction * vehicle.speed * dt;
       else vehicle.z += vehicle.direction * vehicle.speed * dt;
@@ -489,6 +564,21 @@ function carsGame() {
     traffic.forEach(vehicle => drawCar(vehicle.x, vehicle.z, vehicle.yaw, vehicle.color));
   }
 
+  function drawRaceCheckpoints() {
+    raceRoute.forEach((point, index) => {
+      const color = index === player.checkpoint && !player.finished ? '#f2d85b' : '#697a80';
+      if (index % 2 === 0) {
+        box(point.x - 7.3, 2.2, point.z, 0.4, 4.4, 0.4, color);
+        box(point.x + 7.3, 2.2, point.z, 0.4, 4.4, 0.4, color);
+        box(point.x, 4.35, point.z, 15, 0.35, 0.4, color);
+      } else {
+        box(point.x, 2.2, point.z - 7.3, 0.4, 4.4, 0.4, color);
+        box(point.x, 2.2, point.z + 7.3, 0.4, 4.4, 0.4, color);
+        box(point.x, 4.35, point.z, 0.4, 0.35, 15, color);
+      }
+    });
+  }
+
   function drawScene() {
     gl.clearColor(0.58, 0.77, 0.86, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -503,17 +593,35 @@ function carsGame() {
     const target = [camera.x + forwardX * 5, 1.2, camera.z + forwardZ * 5];
     gl.uniformMatrix4fv(viewLocation, false, lookAt(eye, target));
     drawCity();
+    drawRaceCheckpoints();
     box(140, 70, -250, 12, 12, 1, '#f3d695');
     drawTraffic();
+    raceCars.forEach(racer => drawCar(racer.x, racer.z, racer.yaw, racer.color));
     drawCar(player.x, player.z, player.yaw, '#252d33', true);
   }
 
   function drawHud() {
     const heading = (((-player.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     const compass = ['N', 'E', 'S', 'W'][Math.round(heading / (Math.PI / 2)) % 4];
-    const surface = inRoad(player.x, player.z) ? 'ROAD' : 'OFF-ROAD';
+    const position = playerPosition();
+    const raceLabel = !raceStarted
+      ? `GET READY · ${Math.ceil(raceCountdown)}`
+      : player.finished
+        ? `FINISHED · POS ${position}/${raceCars.length + 1}`
+        : `LAP ${player.lap + 1}/${raceLaps} · POS ${position}/${raceCars.length + 1}`;
+    const checkpointNumber = player.finished ? raceRoute.length : player.checkpoint + 1;
+    const target = raceRoute[player.checkpoint];
+    const checkpointAngle = Math.atan2(-(target.x - player.x), -(target.z - player.z));
+    const turn = Math.atan2(Math.sin(checkpointAngle - player.yaw), Math.cos(checkpointAngle - player.yaw));
+    const checkpointDirection = Math.abs(turn) < 0.35 ? 'AHEAD' : Math.abs(turn) > 2.6 ? 'U-TURN' : turn < 0 ? 'RIGHT' : 'LEFT';
+    const checkpointDistance = Math.round(Math.hypot(target.x - player.x, target.z - player.z));
+    const minutes = Math.floor(raceTime / 60).toString().padStart(2, '0');
+    const seconds = (raceTime % 60).toFixed(1).padStart(4, '0');
     const message = animationTime < statusUntil ? `\n${statusMessage}` : '';
-    hud.textContent = `OPEN CITY · ${Math.round(Math.abs(speed) * 7)} KM/H · ${compass} · ${surface}\nWASD / ARROWS DRIVE · W/↑ GAS · S/↓ BRAKE OR REVERSE · SPACE HANDBRAKE${message}`;
+    const nextCheckpoint = player.finished
+      ? 'COURSE COMPLETE'
+      : `NEXT CP ${checkpointNumber} · ${checkpointDirection} · ${checkpointDistance}m`;
+    hud.textContent = `CITY GRAND PRIX · ${raceLabel}\n${nextCheckpoint} · ${minutes}:${seconds} · ${Math.round(Math.abs(speed) * 7)} KM/H · ${compass}\nWASD/ARROWS STEER · W/↑ GAS · S/↓ BRAKE · SPACE HANDBRAKE${message}`;
   }
 
   function loop(now) {
