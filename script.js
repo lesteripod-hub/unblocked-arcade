@@ -1433,9 +1433,12 @@ function tinyBlocksGame() {
   const canvas = makeCanvas(640), ctx = canvas.getContext('2d');
   canvas.height = 384;
   canvas.classList.add('tiny-world-canvas');
-  const width = 64, depth = 64, maxHeight = 10;
+  const width = 256, depth = 256, maxHeight = 10;
   const renderRadius = 24, renderRadiusSquared = renderRadius * renderRadius;
-  const blockNames = ['Grass', 'Dirt', 'Stone', 'Sand', 'Wood', 'Brick', 'Snow', 'Gold'];
+  const blockNames = [
+    'Grass', 'Dirt', 'Stone', 'Sand', 'Wood', 'Brick', 'Snow', 'Gold',
+    'Clay', 'Glass', 'Copper', 'Moss', 'Ice', 'Obsidian', 'Crystal', 'Amber'
+  ];
   const palette = [
     {top: '#9bdf68', x: '#568d43', z: '#70bd53'},
     {top: '#b98352', x: '#75482f', z: '#95613b'},
@@ -1444,7 +1447,15 @@ function tinyBlocksGame() {
     {top: '#c98955', x: '#7f4b2b', z: '#a66b3c'},
     {top: '#d87868', x: '#843d36', z: '#b45249'},
     {top: '#f4fbff', x: '#a8c6d3', z: '#d7e8ee'},
-    {top: '#ffdf76', x: '#a97517', z: '#d6a52c'}
+    {top: '#ffdf76', x: '#a97517', z: '#d6a52c'},
+    {top: '#dfaa91', x: '#966956', z: '#b9846d'},
+    {top: '#b8eff4', x: '#5797a5', z: '#83c9d4'},
+    {top: '#e49b62', x: '#945a35', z: '#bc7849'},
+    {top: '#8ac47a', x: '#466d43', z: '#659b59'},
+    {top: '#bdeeff', x: '#638da7', z: '#8ebbd2'},
+    {top: '#665d78', x: '#322d42', z: '#494359'},
+    {top: '#c792ff', x: '#694d9d', z: '#9472c8'},
+    {top: '#ffc86b', x: '#aa6831', z: '#d59045'}
   ];
   const world = Array.from({length: depth}, () =>
     Array.from({length: width}, () => Array(maxHeight).fill(null)));
@@ -1583,7 +1594,7 @@ function tinyBlocksGame() {
   renderFriendCodes();
 
   function updateStatus() {
-    status.textContent = `MAP ${width}x${depth} · 1-${blockNames.length} SELECT · 9 FRIENDS · Built ${placed} · Broken ${removed}`;
+    status.textContent = `MAP ${width}x${depth} · 1-8 KEYS / CLICK PALETTE · 9 FRIENDS · Built ${placed} · Broken ${removed}`;
   }
   function selectBlock(index) {
     selectedBlock = index;
@@ -1743,7 +1754,7 @@ function tinyBlocksGame() {
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) e.preventDefault();
     const digit = Number(e.code.startsWith('Digit') ? e.code.slice(5) :
       e.code.startsWith('Numpad') ? e.code.slice(6) : 0);
-    if (digit >= 1 && digit <= blockNames.length) selectBlock(digit - 1);
+    if (digit >= 1 && digit <= 8) selectBlock(digit - 1);
     if (e.code === 'Space' && !e.repeat && player.jump === 0) player.jumpVelocity = 7.5;
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) keys.add(e.code);
   }
