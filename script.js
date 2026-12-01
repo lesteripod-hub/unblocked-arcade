@@ -252,14 +252,21 @@ function carsGame() {
   const buildingColors = ['#87949a', '#b6b0a5', '#637b88', '#cfbfaa', '#738188', '#a8bac0'];
   const player = {x: 0, z: -13, yaw: 0, lap: 0, checkpoint: 0, finished: false, finishOrder: 0};
   const camera = {x: player.x, z: player.z + 8};
-  const raceRoute = [{x: 0, z: -90}, {x: 90, z: -90}, {x: 90, z: 0}, {x: 0, z: 0}];
-  const raceLaps = 3;
-  const checkpointRadius = 15;
-  const raceCars = [
-    {x: -4.7, z: -16, yaw: 0, speed: 20, color: '#cf413b', lap: 0, checkpoint: 0, finished: false, finishOrder: 0},
-    {x: 4.7, z: -16, yaw: 0, speed: 21, color: '#e1b537', lap: 0, checkpoint: 0, finished: false, finishOrder: 0},
-    {x: 0, z: -23, yaw: 0, speed: 22, color: '#416fbd', lap: 0, checkpoint: 0, finished: false, finishOrder: 0}
+  const raceLevels = [
+    {name: 'Downtown Sprint', laps: 2, opponentSpeed: 17, route: [{x: 0, z: -90}, {x: 90, z: -90}, {x: 90, z: 0}, {x: 0, z: 0}]},
+    {name: 'Westside Circuit', laps: 2, opponentSpeed: 18, route: [{x: 0, z: -90}, {x: -90, z: -90}, {x: -90, z: 0}, {x: 0, z: 0}]},
+    {name: 'Midtown Loop', laps: 2, opponentSpeed: 19, route: [{x: 0, z: -90}, {x: 90, z: -90}, {x: 180, z: -90}, {x: 180, z: 0}, {x: 180, z: 90}, {x: 90, z: 90}, {x: 0, z: 90}, {x: 0, z: 0}]},
+    {name: 'Cross-City Run', laps: 3, opponentSpeed: 20, route: [{x: 0, z: -90}, {x: -90, z: -90}, {x: -180, z: -90}, {x: -180, z: 0}, {x: -180, z: 90}, {x: -90, z: 90}, {x: 0, z: 90}, {x: 90, z: 90}, {x: 90, z: 0}, {x: 0, z: 0}]},
+    {name: 'City Grand Prix', laps: 3, opponentSpeed: 21, route: [{x: 0, z: -90}, {x: 90, z: -90}, {x: 180, z: -90}, {x: 180, z: 0}, {x: 180, z: 90}, {x: 90, z: 90}, {x: 0, z: 90}, {x: -90, z: 90}, {x: -180, z: 90}, {x: -180, z: 0}, {x: -180, z: -90}, {x: -90, z: -90}, {x: -90, z: 0}, {x: 0, z: 0}]}
   ];
+  const savedLevel = Number.parseInt(localStorage.getItem('nightRushUnlockedLevel') || '0', 10);
+  let unlockedLevel = Number.isFinite(savedLevel) ? Math.max(0, Math.min(raceLevels.length - 1, savedLevel)) : 0;
+  let currentLevelIndex = unlockedLevel;
+  let currentLevel = raceLevels[currentLevelIndex];
+  let raceRoute = currentLevel.route;
+  let raceLaps = currentLevel.laps;
+  const checkpointRadius = 15;
+  let raceCars = [];
   let speed = 0;
   let distanceTravelled = 0;
   let cityBuildings = [];
@@ -270,6 +277,7 @@ function carsGame() {
   let raceStarted = false;
   let raceTime = 0;
   let nextFinishOrder = 1;
+  let raceWon = false;
   let lastTime = 0;
   let frame = 0;
   let statusMessage = '';
@@ -277,6 +285,14 @@ function carsGame() {
   let animationTime = 0;
 
   function keyDown(event) {
+    if (player.finished && ['Enter', 'KeyR'].includes(event.code)) {
+      event.preventDefault();
+      const nextLevel = event.code === 'Enter' && raceWon
+        ? Math.min(currentLevelIndex + 1, raceLevels.length - 1)
+        : currentLevelIndex;
+      resetRace(nextLevel);
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space'].includes(event.code)) {
       event.preventDefault();
       keys.add(event.code);
@@ -343,6 +359,42 @@ function carsGame() {
     return vehicle;
   }
 
+  function resetRace(levelIndex) {
+    currentLevelIndex = Math.max(0, Math.min(unlockedLevel, raceLevels.length - 1, levelIndex));
+    currentLevel = raceLevels[currentLevelIndex];
+    raceRoute = currentLevel.route;
+    raceLaps = currentLevel.laps;
+    player.x = 0;
+    player.z = -13;
+    player.yaw = 0;
+    player.lap = 0;
+    player.checkpoint = 0;
+    player.finished = false;
+    player.finishOrder = 0;
+    camera.x = player.x;
+    camera.z = player.z + 8;
+    raceCars = [
+      {x: -4.7, z: -16, yaw: 0, speed: currentLevel.opponentSpeed - 1, color: '#cf413b'},
+      {x: 4.7, z: -16, yaw: 0, speed: currentLevel.opponentSpeed, color: '#e1b537'},
+      {x: 0, z: -23, yaw: 0, speed: currentLevel.opponentSpeed + 1, color: '#416fbd'}
+    ].map(racer => ({...racer, lap: 0, checkpoint: 0, finished: false, finishOrder: 0}));
+    speed = 0;
+    distanceTravelled = 0;
+    raceCountdown = 3;
+    raceStarted = false;
+    raceTime = 0;
+    nextFinishOrder = 1;
+    raceWon = false;
+    statusMessage = '';
+    statusUntil = 0;
+    keys.clear();
+    cityCellX = NaN;
+    cityCellZ = NaN;
+    lastTime = 0;
+    rebuildCity();
+    traffic = Array.from({length: 10}, (_, index) => spawnTraffic(index));
+  }
+
   function inRoad(x, z) {
     const distanceX = Math.abs(x - Math.round(x / cellSize) * cellSize);
     const distanceZ = Math.abs(z - Math.round(z / cellSize) * cellSize);
@@ -364,6 +416,13 @@ function carsGame() {
       if (racer.lap === raceLaps) {
         racer.finished = true;
         racer.finishOrder = nextFinishOrder++;
+        if (racer === player) {
+          raceWon = playerPosition() === 1;
+          if (raceWon) {
+            unlockedLevel = Math.max(unlockedLevel, Math.min(currentLevelIndex + 1, raceLevels.length - 1));
+            localStorage.setItem('nightRushUnlockedLevel', String(unlockedLevel));
+          }
+        }
       }
     }
   }
@@ -567,7 +626,9 @@ function carsGame() {
   function drawRaceCheckpoints() {
     raceRoute.forEach((point, index) => {
       const color = index === player.checkpoint && !player.finished ? '#f2d85b' : '#697a80';
-      if (index % 2 === 0) {
+      const previous = raceRoute[(index + raceRoute.length - 1) % raceRoute.length];
+      const eastWestTrack = Math.abs(point.x - previous.x) > Math.abs(point.z - previous.z);
+      if (!eastWestTrack) {
         box(point.x - 7.3, 2.2, point.z, 0.4, 4.4, 0.4, color);
         box(point.x + 7.3, 2.2, point.z, 0.4, 4.4, 0.4, color);
         box(point.x, 4.35, point.z, 15, 0.35, 0.4, color);
@@ -604,10 +665,15 @@ function carsGame() {
     const heading = (((-player.yaw) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     const compass = ['N', 'E', 'S', 'W'][Math.round(heading / (Math.PI / 2)) % 4];
     const position = playerPosition();
+    const levelLabel = `LEVEL ${currentLevelIndex + 1}/${raceLevels.length} · ${currentLevel.name}`;
     const raceLabel = !raceStarted
       ? `GET READY · ${Math.ceil(raceCountdown)}`
       : player.finished
-        ? `FINISHED · POS ${position}/${raceCars.length + 1}`
+        ? raceWon
+          ? currentLevelIndex < raceLevels.length - 1
+            ? `LEVEL COMPLETE · ENTER FOR LEVEL ${currentLevelIndex + 2}`
+            : 'ALL LEVELS BEATEN · PRESS ENTER TO RACE AGAIN'
+          : `RACE OVER · POS ${position}/${raceCars.length + 1} · PRESS R TO RETRY`
         : `LAP ${player.lap + 1}/${raceLaps} · POS ${position}/${raceCars.length + 1}`;
     const checkpointNumber = player.finished ? raceRoute.length : player.checkpoint + 1;
     const target = raceRoute[player.checkpoint];
@@ -621,7 +687,7 @@ function carsGame() {
     const nextCheckpoint = player.finished
       ? 'COURSE COMPLETE'
       : `NEXT CP ${checkpointNumber} · ${checkpointDirection} · ${checkpointDistance}m`;
-    hud.textContent = `CITY GRAND PRIX · ${raceLabel}\n${nextCheckpoint} · ${minutes}:${seconds} · ${Math.round(Math.abs(speed) * 7)} KM/H · ${compass}\nWASD/ARROWS STEER · W/↑ GAS · S/↓ BRAKE · SPACE HANDBRAKE${message}`;
+    hud.textContent = `${levelLabel}\n${raceLabel}\n${nextCheckpoint} · ${minutes}:${seconds} · ${Math.round(Math.abs(speed) * 7)} KM/H · ${compass}\nWASD/ARROWS STEER · W/↑ GAS · S/↓ BRAKE · SPACE HANDBRAKE${message}`;
   }
 
   function loop(now) {
@@ -638,8 +704,7 @@ function carsGame() {
   window.addEventListener('keyup', keyUp);
   window.addEventListener('blur', clearInputs);
   document.addEventListener('visibilitychange', clearInputs);
-  rebuildCity();
-  traffic = Array.from({length: 10}, (_, index) => spawnTraffic(index));
+  resetRace(currentLevelIndex);
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.cullFace(gl.BACK);
