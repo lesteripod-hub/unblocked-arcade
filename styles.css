@@ -159,6 +159,16 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   border-left:22px solid transparent; border-right:22px solid transparent;
   border-bottom:42px solid var(--orange); filter:drop-shadow(0 0 4px var(--orange));
 }
+.beat-art { background:radial-gradient(ellipse at 50% 100%, #543266, #20243c 72%); }
+.beat-art:after { content:""; position:absolute; left:12%; right:12%; bottom:18px; height:30px; border-top:2px solid rgba(89,216,220,.5); background:repeating-linear-gradient(90deg, transparent 0 32px, rgba(89,216,220,.14) 33px 35px); transform:perspective(100px) rotateX(18deg); }
+.beat-star { position:absolute; width:92px; height:92px; left:calc(50% - 46px); top:24px; border:3px solid rgba(183,255,50,.85); border-radius:50%; box-shadow:0 0 26px rgba(183,255,50,.4), inset 0 0 24px rgba(89,216,220,.28); }
+.beat-avatar { position:absolute; z-index:1; bottom:35px; width:56px; height:76px; border:3px solid var(--ink); border-radius:22px 22px 12px 12px; }
+.beat-avatar:before { content:""; position:absolute; width:42px; height:42px; left:4px; top:-37px; border:3px solid var(--ink); border-radius:50%; background:#59d8dc; }
+.beat-avatar:after { content:""; position:absolute; width:8px; height:8px; left:14px; top:-21px; border-radius:50%; background:var(--ink); box-shadow:16px 0 var(--ink); }
+.beat-avatar-a { left:27%; background:#217e91; transform:rotate(-8deg); }
+.beat-avatar-b { right:27%; background:#9a4f43; transform:rotate(8deg); }
+.beat-avatar-b:before { background:#ffad6e; }
+.beat-arrow { position:absolute; z-index:2; left:0; right:0; bottom:48px; color:var(--lime); font-size:22px; font-weight:900; letter-spacing:9px; text-align:center; text-shadow:2px 2px var(--ink), 0 0 12px rgba(183,255,50,.7); }
 .runner-art { background:linear-gradient(#263c53 0 34%, #49331f 34% 100%); overflow:hidden; }
 .runner-track {
   position:absolute; left:7%; right:7%; top:29%; bottom:0;
@@ -236,6 +246,11 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .game-stage canvas { max-width:94%; max-height:94%; border:3px solid var(--ink); background:#171722; image-rendering: pixelated; }
 .game-stage canvas.tiny-world-canvas { image-rendering:auto; cursor:crosshair; }
 .game-stage canvas.runner-canvas { image-rendering:auto; }
+.game-stage canvas.rhythm-canvas { width:min(94%, 800px); height:auto; max-height:80%; aspect-ratio:8 / 5; image-rendering:auto; }
+.rhythm-hud { position:absolute; z-index:2; top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:94%; padding:6px 10px; color:white; background:rgba(13,20,36,.86); border:2px solid #59d8dc; border-radius:7px; font-size:11px; line-height:1.45; font-weight:900; text-align:center; white-space:pre-line; pointer-events:none; }
+.rhythm-controls { position:absolute; z-index:2; bottom:8px; left:50%; transform:translateX(-50%); display:flex; justify-content:center; flex-wrap:wrap; gap:6px; width:max-content; max-width:96%; }
+.rhythm-controls button { border:2px solid var(--ink); border-radius:6px; padding:7px 11px; color:var(--ink); background:var(--paper); font-size:12px; font-weight:900; cursor:pointer; touch-action:manipulation; }
+.rhythm-controls .rhythm-sound-button { background:var(--lime); }
 .game-stage canvas.football-canvas { width:min(94%, 800px); height:auto; max-height:82%; image-rendering:auto; }
 .game-stage canvas.cars-canvas { width:min(94%, 800px); height:auto; max-height:82%; aspect-ratio:8 / 5; object-fit:contain; image-rendering:auto; }
 .cars-hud { position:absolute; z-index:2; top:8px; left:50%; width:max-content; max-width:96%; transform:translateX(-50%); padding:7px 10px; color:white; background:rgba(13,20,36,.86); border:2px solid #fff; border-radius:6px; font-size:11px; line-height:1.45; font-weight:900; text-align:center; white-space:pre-line; }
