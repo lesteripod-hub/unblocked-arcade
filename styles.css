@@ -193,6 +193,14 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   border:1px solid #101820; transform:skewY(-5deg);
   box-shadow:8px 7px 0 rgba(0,0,0,.4);
 }
+.hay-art { background:linear-gradient(#9ed7e4 0 54%,#86aa56 54% 100%); }
+.haystack { position:absolute; width:100px; height:72px; border:3px solid var(--ink); border-radius:12px 12px 7px 7px; background:repeating-linear-gradient(0deg,#d99d3e 0 9px,#eab652 9px 16px); box-shadow:inset 0 -12px rgba(109,69,26,.18),5px 5px 0 rgba(17,17,22,.24); }
+.haystack:after { content:""; position:absolute; top:0; bottom:0; left:30%; width:7px; background:#95601e; box-shadow:36px 0 #95601e; opacity:.8; }
+.haystack-a { left:12%; bottom:22px; transform:scale(.88); }
+.haystack-b { left:38%; bottom:25px; z-index:2; }
+.haystack-c { right:10%; bottom:20px; transform:scale(.78); }
+.needle-mark { position:absolute; z-index:3; left:49%; top:61px; width:3px; height:46px; background:#f6f7ed; transform:rotate(42deg); box-shadow:0 0 8px white; }
+.needle-mark:after { content:""; position:absolute; top:-6px; left:-3px; width:8px; height:8px; border-radius:50%; background:#d5d9c9; }
 .tiny-blocks-art { background:linear-gradient(#8ed6f2 0 62%, #d9f0c3 62%); }
 .tiny-sun { position:absolute; top:24px; right:30%; width:42px; height:42px; border-radius:50%; background:#fff2a6; }
 .tiny-hill {
@@ -246,6 +254,7 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .game-stage canvas { max-width:94%; max-height:94%; border:3px solid var(--ink); background:#171722; image-rendering: pixelated; }
 .game-stage canvas.tiny-world-canvas { image-rendering:auto; cursor:crosshair; }
 .game-stage canvas.runner-canvas { image-rendering:auto; }
+.game-stage canvas.needle-haystack-canvas { width:min(94%, 800px); height:auto; max-height:82%; aspect-ratio:8 / 5; image-rendering:auto; }
 .game-stage canvas.rhythm-canvas { width:min(94%, 800px); height:auto; max-height:80%; aspect-ratio:8 / 5; image-rendering:auto; }
 .rhythm-hud { position:absolute; z-index:2; top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:94%; padding:6px 10px; color:white; background:rgba(13,20,36,.86); border:2px solid #59d8dc; border-radius:7px; font-size:11px; line-height:1.45; font-weight:900; text-align:center; white-space:pre-line; pointer-events:none; }
 .rhythm-controls { position:absolute; z-index:2; bottom:8px; left:50%; transform:translateX(-50%); display:flex; justify-content:center; flex-wrap:wrap; gap:6px; width:max-content; max-width:96%; }
@@ -257,6 +266,7 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .cars-restart { position:absolute; z-index:4; top:58%; left:50%; transform:translate(-50%,-50%); padding:12px 20px; border:2px solid var(--ink); background:var(--lime); font-weight:900; cursor:pointer; }
 .football-hud { position:absolute; z-index:2; top:8px; left:50%; width:max-content; max-width:96%; transform:translateX(-50%); padding:7px 10px; color:white; background:rgba(13,20,36,.86); border:2px solid #fff; border-radius:6px; font-size:12px; font-weight:900; text-align:center; }
 .football-restart { position:absolute; z-index:4; top:58%; left:50%; transform:translate(-50%,-50%); padding:12px 20px; border:2px solid var(--ink); background:var(--lime); font-weight:900; cursor:pointer; }
+.needle-hud { position:absolute; z-index:2; top:8px; left:50%; width:max-content; max-width:96%; transform:translateX(-50%); padding:8px 11px; color:#fff; background:rgba(50,34,13,.88); border:2px solid #f1c56a; border-radius:7px; font-size:11px; line-height:1.5; font-weight:900; text-align:center; white-space:pre-line; pointer-events:none; }
 .runner-hud {
   position:absolute; z-index:2; top:10px; left:10px;
   width:min(440px, calc(100% - 20px)); padding:8px 10px;
@@ -287,4 +297,5 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   .modal-head { grid-template-columns:100px 1fr 55px; }
   .runner-hud { top:5px; left:5px; width:calc(100% - 10px); padding:6px; font-size:10px; }
   .football-hud { top:4px; font-size:9px; padding:5px; }
+  .needle-hud { top:4px; font-size:9px; padding:5px 7px; }
 }

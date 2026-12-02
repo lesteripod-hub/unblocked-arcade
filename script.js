@@ -58,6 +58,7 @@ function openGame(game, name) {
   if (game === 'pulse') activeCleanup = pulseGame();
   if (game === 'beat') activeCleanup = beatCircuitGame();
   if (game === 'runner') activeCleanup = runnerGame();
+  if (game === 'needle-hunt') activeCleanup = needleHunt3dGame();
   if (game === 'tiny-blocks') activeCleanup = tinyBlocksGame();
 }
 function closeGame() {
@@ -1826,6 +1827,326 @@ function runnerGame() {
     cancelAnimationFrame(frame);
     window.removeEventListener('keydown', keyDown);
     window.removeEventListener('keyup', keyUp);
+    hud.remove();
+    gl.deleteBuffer(cubeBuffer);
+    gl.deleteProgram(program);
+  };
+}
+
+function needleHunt3dGame() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  canvas.className = 'needle-haystack-canvas';
+  canvas.setAttribute('aria-label', '3D hayfield. Move with WASD or arrow keys and press E to search nearby haystacks.');
+  stage.appendChild(canvas);
+  const gl = canvas.getContext('webgl', {antialias: true});
+  const hud = document.createElement('div');
+  hud.className = 'needle-hud';
+  stage.appendChild(hud);
+  if (!gl) {
+    hud.textContent = '3D GRAPHICS UNAVAILABLE · THIS BROWSER COULD NOT START WEBGL';
+    return () => hud.remove();
+  }
+
+  const vertexSource = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    uniform mat4 uModel;
+    uniform mat4 uView;
+    uniform mat4 uProjection;
+    varying vec3 vNormal;
+    void main() {
+      vNormal = mat3(uModel) * aNormal;
+      gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+    }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    uniform vec3 uColor;
+    varying vec3 vNormal;
+    void main() {
+      float light = 0.42 + 0.58 * max(dot(normalize(vNormal), normalize(vec3(-0.4, 0.9, 0.7))), 0.0);
+      gl_FragColor = vec4(uColor * light, 1.0);
+    }
+  `;
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error(`Needle Hunt shader error: ${error}`);
+    }
+    return shader;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(`Needle Hunt WebGL link error: ${gl.getProgramInfoLog(program)}`);
+  }
+  gl.useProgram(program);
+
+  const faces = [
+    [[0, 0, 1], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+    [[0, 0, -1], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]],
+    [[1, 0, 0], [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]]],
+    [[-1, 0, 0], [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+    [[0, 1, 0], [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]]],
+    [[0, -1, 0], [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]]
+  ];
+  const vertices = [];
+  faces.forEach(([normal, corners]) => {
+    [0, 1, 2, 0, 2, 3].forEach(index => vertices.push(...corners[index], ...normal));
+  });
+  const cubeBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cubeBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+  const positionLocation = gl.getAttribLocation(program, 'aPosition');
+  const normalLocation = gl.getAttribLocation(program, 'aNormal');
+  gl.enableVertexAttribArray(positionLocation);
+  gl.enableVertexAttribArray(normalLocation);
+  gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 24, 0);
+  gl.vertexAttribPointer(normalLocation, 3, gl.FLOAT, false, 24, 12);
+
+  const modelLocation = gl.getUniformLocation(program, 'uModel');
+  const viewLocation = gl.getUniformLocation(program, 'uView');
+  const projectionLocation = gl.getUniformLocation(program, 'uProjection');
+  const colorLocation = gl.getUniformLocation(program, 'uColor');
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) / (near - far), -1,
+      0, 0, 2 * far * near / (near - far), 0
+    ]);
+  }
+  function normalize(vector) {
+    const length = Math.hypot(vector[0], vector[1], vector[2]);
+    return vector.map(value => value / length);
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function dot(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  }
+  function lookAt(eye, target) {
+    const z = normalize([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+    const x = normalize(cross([0, 1, 0], z));
+    const y = cross(z, x);
+    return new Float32Array([
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+    ]);
+  }
+  function colorVector(hex) {
+    const value = parseInt(hex.slice(1), 16);
+    return [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255];
+  }
+  function box(x, y, z, width, height, depth, color) {
+    gl.uniformMatrix4fv(modelLocation, false, new Float32Array([
+      width / 2, 0, 0, 0,
+      0, height / 2, 0, 0,
+      0, 0, depth / 2, 0,
+      x, y, z, 1
+    ]));
+    gl.uniform3fv(colorLocation, colorVector(color));
+    gl.drawArrays(gl.TRIANGLES, 0, 36);
+  }
+
+  const haystacks = [];
+  const columns = [-10.5, -6.3, -2.1, 2.1, 6.3, 10.5];
+  const hayColors = ['#d99d3e', '#e3ad4c', '#ce8d35', '#e7b554', '#d59a3d'];
+  for (let row = 0; row < 5; row++) {
+    columns.forEach((column, index) => {
+      haystacks.push({
+        x: column + (row % 2 ? 0.7 : 0),
+        z: -3 - row * 5.2,
+        color: hayColors[(row * 3 + index) % hayColors.length],
+        searched: false
+      });
+    });
+  }
+
+  const keys = new Set();
+  const player = {x: 0, z: 10};
+  let targetIndex = Math.floor(Math.random() * haystacks.length);
+  let searched = 0;
+  let lastDistance = Infinity;
+  let statusMessage = '';
+  let statusUntil = 0;
+  let elapsed = 0;
+  let found = false;
+  let resultOverlay = null;
+  let frame = 0;
+  let lastTime = 0;
+  let previousHud = '';
+  const maxSearchDistance = 4;
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.BACK);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.55, 0.81, 0.92, 1);
+  gl.uniformMatrix4fv(projectionLocation, false, perspective(Math.PI / 3.4, canvas.width / canvas.height, 0.1, 90));
+
+  function showStatus(message) {
+    statusMessage = message;
+    statusUntil = elapsed + 3;
+  }
+  function nearestHaystack() {
+    return haystacks
+      .map((haystack, index) => ({
+        haystack,
+        index,
+        distance: Math.hypot(player.x - haystack.x, player.z - haystack.z)
+      }))
+      .reduce((nearest, current) => current.distance < nearest.distance ? current : nearest);
+  }
+  function searchHaystack() {
+    const nearest = nearestHaystack();
+    if (nearest.distance > maxSearchDistance) {
+      showStatus('Move closer to a haystack before searching.');
+      return;
+    }
+    if (nearest.haystack.searched) {
+      showStatus('You already checked this stack.');
+      return;
+    }
+    nearest.haystack.searched = true;
+    searched++;
+    if (nearest.index === targetIndex) {
+      found = true;
+      showStatus('You found the needle!');
+      resultOverlay = overlay(`<h2>NEEDLE FOUND!</h2><p>Stacks searched: ${searched}</p><button>PLAY AGAIN</button>`);
+      resultOverlay.querySelector('button').addEventListener('click', resetRound);
+      return;
+    }
+    const target = haystacks[targetIndex];
+    const distance = Math.hypot(nearest.haystack.x - target.x, nearest.haystack.z - target.z);
+    const clue = distance < lastDistance ? 'Warmer!' : distance > lastDistance ? 'Colder!' : 'Keep looking!';
+    lastDistance = distance;
+    showStatus(`No needle here. ${clue}`);
+  }
+  function keyDown(event) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
+      event.preventDefault();
+      keys.add(event.code);
+      return;
+    }
+    if (event.code === 'KeyE' && !event.repeat && !found) {
+      event.preventDefault();
+      searchHaystack();
+    }
+  }
+  function keyUp(event) {
+    keys.delete(event.code);
+  }
+  function clearKeys() {
+    keys.clear();
+  }
+  function collidesAt(x, z) {
+    return haystacks.some(haystack =>
+      Math.abs(x - haystack.x) < 1.72 && Math.abs(z - haystack.z) < 1.78
+    );
+  }
+  function updateMovement(dt) {
+    const left = keys.has('KeyA') || keys.has('ArrowLeft');
+    const right = keys.has('KeyD') || keys.has('ArrowRight');
+    const forward = keys.has('KeyW') || keys.has('ArrowUp');
+    const backward = keys.has('KeyS') || keys.has('ArrowDown');
+    let dx = Number(right) - Number(left);
+    let dz = Number(backward) - Number(forward);
+    const amount = Math.hypot(dx, dz);
+    if (!amount || found) return;
+    dx /= amount;
+    dz /= amount;
+    const distance = 6 * dt;
+    const nextX = Math.max(-14, Math.min(14, player.x + dx * distance));
+    const nextZ = Math.max(-29, Math.min(13, player.z + dz * distance));
+    if (!collidesAt(nextX, player.z)) player.x = nextX;
+    if (!collidesAt(player.x, nextZ)) player.z = nextZ;
+  }
+  function draw() {
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const eye = [player.x, 5.5, player.z + 8.5];
+    const target = [player.x, 1.1, player.z - 2.4];
+    gl.uniformMatrix4fv(viewLocation, false, lookAt(eye, target));
+
+    box(0, -0.2, -8, 48, 0.4, 66, '#799b4e');
+    for (let row = 0; row < 5; row++) {
+      const pathZ = -5.6 - row * 5.2;
+      box(0, 0.015, pathZ, 30, 0.03, 1.15, '#b49a68');
+    }
+    box(-16, 0.8, -8, 0.35, 1.6, 48, '#80633d');
+    box(16, 0.8, -8, 0.35, 1.6, 48, '#80633d');
+    haystacks.forEach(haystack => {
+      box(haystack.x, 0.75, haystack.z, 2.7, 1.5, 2.7, haystack.color);
+      box(haystack.x, 2.02, haystack.z, 2.35, 1.04, 2.35, haystack.color);
+      box(haystack.x - 0.72, 1.35, haystack.z + 1.37, 0.08, 2.2, 0.04, '#936024');
+      box(haystack.x + 0.72, 1.35, haystack.z + 1.37, 0.08, 2.2, 0.04, '#936024');
+    });
+    if (found) {
+      const targetHaystack = haystacks[targetIndex];
+      box(targetHaystack.x, 2.62, targetHaystack.z, 1.15, 0.04, 0.04, '#f4f3e8');
+      box(targetHaystack.x + 0.55, 2.62, targetHaystack.z, 0.12, 0.1, 0.1, '#d7c78c');
+    }
+    box(player.x, 0.88, player.z, 0.62, 1.35, 0.48, '#26778d');
+    box(player.x, 1.72, player.z, 0.52, 0.42, 0.48, '#f1c58f');
+  }
+  function updateHud() {
+    const nearest = nearestHaystack();
+    const prompt = nearest.distance <= maxSearchDistance
+      ? nearest.haystack.searched ? 'Already searched · move to another stack' : 'Press E to search the nearby stack'
+      : 'Explore the field and get close to a haystack';
+    const status = elapsed < statusUntil ? statusMessage : prompt;
+    const text = `NEEDLE IN A HAYSTACK · SEARCHED ${searched}/${haystacks.length}\nWASD / ARROWS MOVE · E SEARCH\n${status}`;
+    if (text !== previousHud) {
+      hud.textContent = text;
+      previousHud = text;
+    }
+  }
+  function loop(now) {
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.04);
+    lastTime = now;
+    elapsed += dt;
+    updateMovement(dt);
+    draw();
+    updateHud();
+    frame = requestAnimationFrame(loop);
+  }
+  function resetRound() {
+    resultOverlay?.remove();
+    resultOverlay = null;
+    haystacks.forEach(haystack => { haystack.searched = false; });
+    player.x = 0;
+    player.z = 10;
+    targetIndex = Math.floor(Math.random() * haystacks.length);
+    searched = 0;
+    lastDistance = Infinity;
+    found = false;
+    showStatus('Find the needle hidden in one of the haystacks.');
+  }
+
+  showStatus('Find the needle hidden in one of the haystacks.');
+  window.addEventListener('keydown', keyDown);
+  window.addEventListener('keyup', keyUp);
+  window.addEventListener('blur', clearKeys);
+  frame = requestAnimationFrame(loop);
+  return () => {
+    keys.clear();
+    cancelAnimationFrame(frame);
+    window.removeEventListener('keydown', keyDown);
+    window.removeEventListener('keyup', keyUp);
+    window.removeEventListener('blur', clearKeys);
+    resultOverlay?.remove();
     hud.remove();
     gl.deleteBuffer(cubeBuffer);
     gl.deleteProgram(program);
