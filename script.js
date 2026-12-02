@@ -58,7 +58,7 @@ function openGame(game, name) {
   if (game === 'pulse') activeCleanup = pulseGame();
   if (game === 'beat') activeCleanup = beatCircuitGame();
   if (game === 'runner') activeCleanup = runnerGame();
-  if (game === 'needle-hunt') activeCleanup = needleHunt3dGame();
+  if (game === 'haystack-tycoon') activeCleanup = haystackTycoon3dGame();
   if (game === 'tiny-blocks') activeCleanup = tinyBlocksGame();
 }
 function closeGame() {
@@ -1833,21 +1833,40 @@ function runnerGame() {
   };
 }
 
-function needleHunt3dGame() {
+function haystackTycoon3dGame() {
   const canvas = document.createElement('canvas');
   canvas.width = 800;
   canvas.height = 500;
-  canvas.className = 'needle-haystack-canvas';
-  canvas.setAttribute('aria-label', '3D hayfield. Move with WASD or arrow keys and press E to search nearby haystacks.');
+  canvas.className = 'haystack-tycoon-canvas';
+  canvas.setAttribute('aria-label', 'First-person haystack game. Use WASD to move, arrow keys or drag to look, and E to harvest hay.');
   stage.appendChild(canvas);
   const gl = canvas.getContext('webgl', {antialias: true});
   const hud = document.createElement('div');
-  hud.className = 'needle-hud';
+  hud.className = 'hay-hud';
+  const stats = document.createElement('span');
+  stats.className = 'hay-stats';
+  const status = document.createElement('span');
+  status.className = 'hay-status';
+  hud.append(stats, status);
   stage.appendChild(hud);
   if (!gl) {
     hud.textContent = '3D GRAPHICS UNAVAILABLE · THIS BROWSER COULD NOT START WEBGL';
     return () => hud.remove();
   }
+  const crosshair = document.createElement('div');
+  crosshair.className = 'hay-crosshair';
+  stage.appendChild(crosshair);
+  const shop = document.createElement('div');
+  shop.className = 'hay-shop';
+  const harvestButton = document.createElement('button');
+  harvestButton.type = 'button';
+  harvestButton.className = 'hay-harvest-button';
+  const forkButton = document.createElement('button');
+  forkButton.type = 'button';
+  const rakeButton = document.createElement('button');
+  rakeButton.type = 'button';
+  shop.append(harvestButton, forkButton, rakeButton);
+  stage.appendChild(shop);
 
   const vertexSource = `
     attribute vec3 aPosition;
@@ -1877,7 +1896,7 @@ function needleHunt3dGame() {
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       const error = gl.getShaderInfoLog(shader);
       gl.deleteShader(shader);
-      throw new Error(`Needle Hunt shader error: ${error}`);
+      throw new Error(`Haystack Tycoon shader error: ${error}`);
     }
     return shader;
   }
@@ -1886,7 +1905,7 @@ function needleHunt3dGame() {
   gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentSource));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(`Needle Hunt WebGL link error: ${gl.getProgramInfoLog(program)}`);
+    throw new Error(`Haystack Tycoon WebGL link error: ${gl.getProgramInfoLog(program)}`);
   }
   gl.useProgram(program);
 
@@ -1961,34 +1980,44 @@ function needleHunt3dGame() {
     gl.drawArrays(gl.TRIANGLES, 0, 36);
   }
 
-  const haystacks = [];
-  const columns = [-10.5, -6.3, -2.1, 2.1, 6.3, 10.5];
+  const hayBales = [];
   const hayColors = ['#d99d3e', '#e3ad4c', '#ce8d35', '#e7b554', '#d59a3d'];
-  for (let row = 0; row < 5; row++) {
-    columns.forEach((column, index) => {
-      haystacks.push({
-        x: column + (row % 2 ? 0.7 : 0),
-        z: -3 - row * 5.2,
-        color: hayColors[(row * 3 + index) % hayColors.length],
-        searched: false
+  function addHayLayer(xs, zs, y, layer) {
+    xs.forEach((x, xIndex) => {
+      zs.forEach((z, zIndex) => {
+        hayBales.push({
+          x, y, z, layer,
+          color: hayColors[(xIndex + zIndex * 2 + layer) % hayColors.length]
+        });
       });
     });
   }
+  addHayLayer([-2, 2], [0], 7.5, 2);
+  addHayLayer([-4, 0, 4], [-2, 2], 4.5, 1);
+  addHayLayer([-6, -2, 2, 6], [-4, 0, 4], 1.5, 0);
 
   const keys = new Set();
-  const player = {x: 0, z: 10};
-  let targetIndex = Math.floor(Math.random() * haystacks.length);
-  let searched = 0;
-  let lastDistance = Infinity;
-  let statusMessage = '';
-  let statusUntil = 0;
+  const player = {x: 0, z: 13, yaw: 0, pitch: 0};
+  function readSave(key) {
+    const value = Number.parseInt(localStorage.getItem(key) || '0', 10);
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  }
+  let cash = readSave('haystackTycoonCash');
+  let totalHay = readSave('haystackTycoonHay');
+  let pitchforkLevel = Math.min(10, readSave('haystackTycoonPitchfork'));
+  let rakeLevel = Math.min(10, readSave('haystackTycoonRake'));
+  let hayOnStack = 0;
+  let statusMessage = 'Harvest hay and sell it to build your cash.';
+  let statusUntil = 4;
   let elapsed = 0;
-  let found = false;
-  let resultOverlay = null;
   let frame = 0;
   let lastTime = 0;
-  let previousHud = '';
-  const maxSearchDistance = 4;
+  let pointerId = null;
+  let lastPointerX = 0;
+  let lastPointerY = 0;
+  const hayPerBale = 10;
+  const stackCapacity = hayBales.length * hayPerBale;
+  const maxUpgradeLevel = 10;
 
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
@@ -1997,53 +2026,103 @@ function needleHunt3dGame() {
   gl.clearColor(0.55, 0.81, 0.92, 1);
   gl.uniformMatrix4fv(projectionLocation, false, perspective(Math.PI / 3.4, canvas.width / canvas.height, 0.1, 90));
 
+  function harvestYield() {
+    return Math.floor((2 + pitchforkLevel * 2) * Math.pow(1.5, rakeLevel));
+  }
+  function forkCost() {
+    return 12 + pitchforkLevel * 18;
+  }
+  function rakeCost() {
+    return 35 + rakeLevel * 35;
+  }
+  function saveProgress() {
+    localStorage.setItem('haystackTycoonCash', String(cash));
+    localStorage.setItem('haystackTycoonHay', String(totalHay));
+    localStorage.setItem('haystackTycoonPitchfork', String(pitchforkLevel));
+    localStorage.setItem('haystackTycoonRake', String(rakeLevel));
+  }
   function showStatus(message) {
     statusMessage = message;
     statusUntil = elapsed + 3;
   }
-  function nearestHaystack() {
-    return haystacks
-      .map((haystack, index) => ({
-        haystack,
-        index,
-        distance: Math.hypot(player.x - haystack.x, player.z - haystack.z)
-      }))
-      .reduce((nearest, current) => current.distance < nearest.distance ? current : nearest);
+  function updateShop() {
+    const harvestLabel = `HARVEST HAY · E  (+${harvestYield()})`;
+    const forkLabel = pitchforkLevel >= maxUpgradeLevel
+      ? 'PITCHFORK · MAX LEVEL'
+      : `PITCHFORK · +2 HAY · $${forkCost()}`;
+    const rakeLabel = rakeLevel >= maxUpgradeLevel
+      ? 'GOLDEN RAKE · MAX LEVEL'
+      : `GOLDEN RAKE · ×1.5 · $${rakeCost()}`;
+    if (harvestButton.textContent !== harvestLabel) harvestButton.textContent = harvestLabel;
+    if (forkButton.textContent !== forkLabel) forkButton.textContent = forkLabel;
+    if (rakeButton.textContent !== rakeLabel) rakeButton.textContent = rakeLabel;
+    const forkDisabled = pitchforkLevel >= maxUpgradeLevel || cash < forkCost();
+    const rakeDisabled = rakeLevel >= maxUpgradeLevel || cash < rakeCost();
+    if (forkButton.disabled !== forkDisabled) forkButton.disabled = forkDisabled;
+    if (rakeButton.disabled !== rakeDisabled) rakeButton.disabled = rakeDisabled;
   }
-  function searchHaystack() {
-    const nearest = nearestHaystack();
-    if (nearest.distance > maxSearchDistance) {
-      showStatus('Move closer to a haystack before searching.');
+  function updateHud() {
+    const statsText = `CASH $${cash} · HAY SOLD ${totalHay}\nPITCHFORK ${pitchforkLevel}/${maxUpgradeLevel} · RAKE ${rakeLevel}/${maxUpgradeLevel} · +${harvestYield()} HAY / HARVEST`;
+    const statusText = elapsed < statusUntil
+      ? statusMessage
+      : 'WASD MOVE · ARROWS / DRAG LOOK · E HARVEST';
+    if (stats.textContent !== statsText) stats.textContent = statsText;
+    if (status.textContent !== statusText) status.textContent = statusText;
+    updateShop();
+  }
+  function stackDistance() {
+    const nearestX = Math.max(-8, Math.min(8, player.x));
+    const nearestZ = Math.max(-6, Math.min(6, player.z));
+    return {x: nearestX - player.x, z: nearestZ - player.z};
+  }
+  function harvestHay() {
+    const toStack = stackDistance();
+    const distance = Math.hypot(toStack.x, toStack.z);
+    if (distance > 8.5) {
+      showStatus('Move closer to the haystack before harvesting.');
       return;
     }
-    if (nearest.haystack.searched) {
-      showStatus('You already checked this stack.');
-      return;
+    if (distance > 0) {
+      const facingX = Math.sin(player.yaw);
+      const facingZ = -Math.cos(player.yaw);
+      if ((facingX * toStack.x + facingZ * toStack.z) / distance < 0.2) {
+        showStatus('Turn toward the haystack to harvest.');
+        return;
+      }
     }
-    nearest.haystack.searched = true;
-    searched++;
-    if (nearest.index === targetIndex) {
-      found = true;
-      showStatus('You found the needle!');
-      resultOverlay = overlay(`<h2>NEEDLE FOUND!</h2><p>Stacks searched: ${searched}</p><button>PLAY AGAIN</button>`);
-      resultOverlay.querySelector('button').addEventListener('click', resetRound);
-      return;
+    const amount = harvestYield();
+    cash += amount;
+    totalHay += amount;
+    hayOnStack += amount;
+    if (hayOnStack >= stackCapacity) {
+      hayOnStack %= stackCapacity;
+      showStatus(`Sold ${amount} hay for $${amount}. A fresh stack is ready!`);
+    } else {
+      showStatus(`Sold ${amount} hay for $${amount}!`);
     }
-    const target = haystacks[targetIndex];
-    const distance = Math.hypot(nearest.haystack.x - target.x, nearest.haystack.z - target.z);
-    const clue = distance < lastDistance ? 'Warmer!' : distance > lastDistance ? 'Colder!' : 'Keep looking!';
-    lastDistance = distance;
-    showStatus(`No needle here. ${clue}`);
+    saveProgress();
+    updateHud();
+  }
+  function buyUpgrade(type) {
+    const cost = type === 'fork' ? forkCost() : rakeCost();
+    const level = type === 'fork' ? pitchforkLevel : rakeLevel;
+    if (level >= maxUpgradeLevel || cash < cost) return;
+    cash -= cost;
+    if (type === 'fork') pitchforkLevel++;
+    else rakeLevel++;
+    saveProgress();
+    showStatus(type === 'fork' ? 'Pitchfork upgraded: +2 hay per harvest!' : 'Golden rake upgraded: 1.5× hay per harvest!');
+    updateHud();
   }
   function keyDown(event) {
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
       event.preventDefault();
       keys.add(event.code);
       return;
     }
-    if (event.code === 'KeyE' && !event.repeat && !found) {
+    if (event.code === 'KeyE' && !event.repeat) {
       event.preventDefault();
-      searchHaystack();
+      harvestHay();
     }
   }
   function keyUp(event) {
@@ -2052,65 +2131,62 @@ function needleHunt3dGame() {
   function clearKeys() {
     keys.clear();
   }
+  function pointerDown(event) {
+    pointerId = event.pointerId;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    canvas.setPointerCapture(pointerId);
+  }
+  function pointerMove(event) {
+    if (event.pointerId !== pointerId) return;
+    player.yaw += (event.clientX - lastPointerX) * 0.005;
+    player.pitch = Math.max(-0.45, Math.min(0.45, player.pitch - (event.clientY - lastPointerY) * 0.004));
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+  }
+  function pointerUp(event) {
+    if (event.pointerId === pointerId) pointerId = null;
+  }
   function collidesAt(x, z) {
-    return haystacks.some(haystack =>
-      Math.abs(x - haystack.x) < 1.72 && Math.abs(z - haystack.z) < 1.78
-    );
+    return Math.abs(x) < 8.55 && Math.abs(z) < 6.55;
   }
   function updateMovement(dt) {
-    const left = keys.has('KeyA') || keys.has('ArrowLeft');
-    const right = keys.has('KeyD') || keys.has('ArrowRight');
-    const forward = keys.has('KeyW') || keys.has('ArrowUp');
-    const backward = keys.has('KeyS') || keys.has('ArrowDown');
-    let dx = Number(right) - Number(left);
-    let dz = Number(backward) - Number(forward);
-    const amount = Math.hypot(dx, dz);
-    if (!amount || found) return;
-    dx /= amount;
-    dz /= amount;
-    const distance = 6 * dt;
-    const nextX = Math.max(-14, Math.min(14, player.x + dx * distance));
-    const nextZ = Math.max(-29, Math.min(13, player.z + dz * distance));
+    const turn = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
+    const look = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
+    player.yaw += turn * 1.7 * dt;
+    player.pitch = Math.max(-0.45, Math.min(0.45, player.pitch + look * 1.1 * dt));
+
+    const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+    const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    const amount = Math.hypot(forward, side);
+    if (!amount) return;
+    const distance = 6 * dt / amount;
+    const dx = (forward * Math.sin(player.yaw) + side * Math.cos(player.yaw)) * distance;
+    const dz = (-forward * Math.cos(player.yaw) + side * Math.sin(player.yaw)) * distance;
+    const nextX = Math.max(-28, Math.min(28, player.x + dx));
+    const nextZ = Math.max(-24, Math.min(22, player.z + dz));
     if (!collidesAt(nextX, player.z)) player.x = nextX;
     if (!collidesAt(player.x, nextZ)) player.z = nextZ;
   }
   function draw() {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const eye = [player.x, 5.5, player.z + 8.5];
-    const target = [player.x, 1.1, player.z - 2.4];
+    const eye = [player.x, 1.65, player.z];
+    const viewDistance = 12;
+    const cosPitch = Math.cos(player.pitch);
+    const target = [
+      eye[0] + Math.sin(player.yaw) * cosPitch * viewDistance,
+      eye[1] + Math.sin(player.pitch) * viewDistance,
+      eye[2] - Math.cos(player.yaw) * cosPitch * viewDistance
+    ];
     gl.uniformMatrix4fv(viewLocation, false, lookAt(eye, target));
-
-    box(0, -0.2, -8, 48, 0.4, 66, '#799b4e');
-    for (let row = 0; row < 5; row++) {
-      const pathZ = -5.6 - row * 5.2;
-      box(0, 0.015, pathZ, 30, 0.03, 1.15, '#b49a68');
-    }
-    box(-16, 0.8, -8, 0.35, 1.6, 48, '#80633d');
-    box(16, 0.8, -8, 0.35, 1.6, 48, '#80633d');
-    haystacks.forEach(haystack => {
-      box(haystack.x, 0.75, haystack.z, 2.7, 1.5, 2.7, haystack.color);
-      box(haystack.x, 2.02, haystack.z, 2.35, 1.04, 2.35, haystack.color);
-      box(haystack.x - 0.72, 1.35, haystack.z + 1.37, 0.08, 2.2, 0.04, '#936024');
-      box(haystack.x + 0.72, 1.35, haystack.z + 1.37, 0.08, 2.2, 0.04, '#936024');
-    });
-    if (found) {
-      const targetHaystack = haystacks[targetIndex];
-      box(targetHaystack.x, 2.62, targetHaystack.z, 1.15, 0.04, 0.04, '#f4f3e8');
-      box(targetHaystack.x + 0.55, 2.62, targetHaystack.z, 0.12, 0.1, 0.1, '#d7c78c');
-    }
-    box(player.x, 0.88, player.z, 0.62, 1.35, 0.48, '#26778d');
-    box(player.x, 1.72, player.z, 0.52, 0.42, 0.48, '#f1c58f');
-  }
-  function updateHud() {
-    const nearest = nearestHaystack();
-    const prompt = nearest.distance <= maxSearchDistance
-      ? nearest.haystack.searched ? 'Already searched · move to another stack' : 'Press E to search the nearby stack'
-      : 'Explore the field and get close to a haystack';
-    const status = elapsed < statusUntil ? statusMessage : prompt;
-    const text = `NEEDLE IN A HAYSTACK · SEARCHED ${searched}/${haystacks.length}\nWASD / ARROWS MOVE · E SEARCH\n${status}`;
-    if (text !== previousHud) {
-      hud.textContent = text;
-      previousHud = text;
+    box(0, -0.25, 0, 80, 0.5, 80, '#799b4e');
+    box(0, 0.015, 10, 7, 0.03, 9, '#b49a68');
+    const removed = Math.min(hayBales.length - 1, Math.floor(hayOnStack / hayPerBale));
+    for (let index = removed; index < hayBales.length; index++) {
+      const bale = hayBales[index];
+      box(bale.x, bale.y, bale.z, 3.98, 2.95, 3.98, bale.color);
+      box(bale.x - 1.08, bale.y, bale.z + 2.01, 0.07, 2.7, 0.05, '#936024');
+      box(bale.x + 1.08, bale.y, bale.z + 2.01, 0.07, 2.7, 0.05, '#936024');
     }
   }
   function loop(now) {
@@ -2122,23 +2198,18 @@ function needleHunt3dGame() {
     updateHud();
     frame = requestAnimationFrame(loop);
   }
-  function resetRound() {
-    resultOverlay?.remove();
-    resultOverlay = null;
-    haystacks.forEach(haystack => { haystack.searched = false; });
-    player.x = 0;
-    player.z = 10;
-    targetIndex = Math.floor(Math.random() * haystacks.length);
-    searched = 0;
-    lastDistance = Infinity;
-    found = false;
-    showStatus('Find the needle hidden in one of the haystacks.');
-  }
 
-  showStatus('Find the needle hidden in one of the haystacks.');
+  harvestButton.addEventListener('click', harvestHay);
+  forkButton.addEventListener('click', () => buyUpgrade('fork'));
+  rakeButton.addEventListener('click', () => buyUpgrade('rake'));
+  canvas.addEventListener('pointerdown', pointerDown);
+  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointerup', pointerUp);
+  canvas.addEventListener('pointercancel', pointerUp);
   window.addEventListener('keydown', keyDown);
   window.addEventListener('keyup', keyUp);
   window.addEventListener('blur', clearKeys);
+  updateHud();
   frame = requestAnimationFrame(loop);
   return () => {
     keys.clear();
@@ -2146,7 +2217,8 @@ function needleHunt3dGame() {
     window.removeEventListener('keydown', keyDown);
     window.removeEventListener('keyup', keyUp);
     window.removeEventListener('blur', clearKeys);
-    resultOverlay?.remove();
+    crosshair.remove();
+    shop.remove();
     hud.remove();
     gl.deleteBuffer(cubeBuffer);
     gl.deleteProgram(program);
