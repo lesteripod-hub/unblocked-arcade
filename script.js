@@ -2366,10 +2366,10 @@ function footballGame() {
     {x: 475, y: 190, homeX: 475, homeY: 190, r: 15, speed: 95, color: '#ff7043', phase: 1},
     {x: 510, y: 310, homeX: 510, homeY: 310, r: 15, speed: 88, color: '#ff7043', phase: 3}
   ];
-  const rivalKeeper = {x: 748, y: 225, homeY: 225, r: 19, speed: 15, color: '#47c7ef', phase: 13, keeper: true};
+  const rivalKeeper = {x: 748, y: 225, homeY: 225, r: 19, speed: 8, color: '#47c7ef', phase: 13, keeper: true};
   const teammate = {x: 145, y: 250, homeX: 145, homeY: 250, r: 15, speed: 145, color: '#b7ff32', phase: 4};
-  const ball = {x: player.x + 22, y: player.y, z: 0, r: 8, vx: 0, vy: 0, vz: 0, loose: false};
-  const rivalKeeperBlockRange = 10;
+  const ball = {x: player.x + 22, y: player.y, z: 0, r: 8, vx: 0, vy: 0, vz: 0, loose: false, shot: false};
+  const rivalKeeperBlockRange = 8;
   let facing = {x: 1, y: 0};
   let cameraX = player.x;
   let score = 0;
@@ -2400,6 +2400,7 @@ function footballGame() {
     ball.vy = 0;
     ball.vz = 0;
     ball.loose = false;
+    ball.shot = false;
     possession = 'player';
     possessionGrace = 1.1;
     rivalCarrier = -1;
@@ -2446,6 +2447,7 @@ function footballGame() {
       ball.vy = facing.y * 510;
       ball.vz = 220;
       ball.loose = true;
+      ball.shot = true;
       possession = null;
     } else if (possession === 'rival' && now - lastTackle > 250) {
       lastTackle = now;
@@ -2470,6 +2472,7 @@ function footballGame() {
     ball.vx = 0;
     ball.vy = 0;
     ball.vz = 0;
+    ball.shot = false;
   }
 
   function moveToward(entity, targetX, targetY, speed, dt) {
@@ -2572,7 +2575,7 @@ function footballGame() {
           ball.z = 0;
           ball.vz = ball.vz < -55 ? -ball.vz * 0.38 : 0;
         }
-        const drag = Math.pow(0.985, dt * 60);
+        const drag = Math.pow(ball.shot ? 0.998 : 0.985, dt * 60);
         ball.vx *= drag; ball.vy *= drag;
         if (ball.y < 48 || ball.y > 452) ball.vy *= -0.78;
         if (ball.x < 48) ball.vx *= -0.78;
@@ -2583,23 +2586,29 @@ function footballGame() {
           ball.x = playerKeeper.x + blockRange;
           ball.vx = Math.max(160, Math.abs(ball.vx) * 0.72);
           ball.vy += (ball.y - playerKeeper.y) * 1.5;
+          ball.shot = false;
         } else if (ball.z < 28 && ball.vx > 0 &&
             ball.x >= rivalKeeper.x - rivalKeeperBlockRange && ball.x <= rivalKeeper.x + rivalKeeperBlockRange &&
             Math.abs(ball.y - rivalKeeper.y) < rivalKeeperBlockRange) {
           ball.x = rivalKeeper.x - rivalKeeperBlockRange;
           ball.vx = -Math.max(160, Math.abs(ball.vx) * 0.72);
           ball.vy += (ball.y - rivalKeeper.y) * 1.5;
+          ball.shot = false;
         }
-        if (ball.x > 775 && ball.y > 190 && ball.y < 310 && ball.z < 55) {
-          score++;
-          resetBall();
-        } else if (ball.x < 25 && ball.y > 190 && ball.y < 310 && ball.z < 55) {
-          rivalScore++;
-          resetBall();
-        } else if (ball.x > 752) {
-          ball.vx *= -0.8;
+        if (ball.x >= 775) {
+          if (ball.y > 190 && ball.y < 310 && ball.z < 55) {
+            score++;
+            resetBall();
+          } else {
+            ball.x = 775;
+            ball.vx = -Math.abs(ball.vx) * 0.8;
+          }
+        } else if (ball.x > 752 && (ball.y <= 190 || ball.y >= 310)) {
+          ball.x = 752;
+          ball.vx = -Math.abs(ball.vx) * 0.8;
         } else if (Math.hypot(ball.vx, ball.vy) < 35) {
           ball.loose = false;
+          ball.shot = false;
         }
       }
       if (possession === 'player') {
@@ -2656,6 +2665,7 @@ function footballGame() {
             possession = 'rival';
             possessionGrace = 0;
             ball.loose = false;
+            ball.shot = false;
           }
         }
       }
