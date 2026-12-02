@@ -2366,10 +2366,10 @@ function footballGame() {
     {x: 475, y: 190, homeX: 475, homeY: 190, r: 15, speed: 95, color: '#ff7043', phase: 1},
     {x: 510, y: 310, homeX: 510, homeY: 310, r: 15, speed: 88, color: '#ff7043', phase: 3}
   ];
-  const rivalKeeper = {x: 748, y: 250, homeY: 250, r: 19, speed: 80, color: '#47c7ef', phase: 13, keeper: true};
+  const rivalKeeper = {x: 748, y: 225, homeY: 225, r: 19, speed: 15, color: '#47c7ef', phase: 13, keeper: true};
   const teammate = {x: 145, y: 250, homeX: 145, homeY: 250, r: 15, speed: 145, color: '#b7ff32', phase: 4};
   const ball = {x: player.x + 22, y: player.y, z: 0, r: 8, vx: 0, vy: 0, vz: 0, loose: false};
-  const rivalKeeperBlockRange = 15;
+  const rivalKeeperBlockRange = 10;
   let facing = {x: 1, y: 0};
   let cameraX = player.x;
   let score = 0;
@@ -2519,7 +2519,10 @@ function footballGame() {
         player.y = Math.max(55, Math.min(445, player.y + dy * player.speed * dt));
       }
       moveToward(playerKeeper, playerKeeper.x, Math.max(205, Math.min(295, ball.y)), playerKeeper.speed, dt);
-      moveToward(rivalKeeper, rivalKeeper.x, Math.max(220, Math.min(280, ball.y)), rivalKeeper.speed, dt);
+      const keeperTargetY = ball.loose && ball.vx > 0
+        ? Math.max(220, Math.min(280, ball.y))
+        : rivalKeeper.homeY;
+      moveToward(rivalKeeper, rivalKeeper.x, keeperTargetY, rivalKeeper.speed, dt);
       if (player.tackleTimer > 0) {
         const target = possession === 'rival' ? defenders[rivalCarrier] : possession === null ? ball : null;
         if (target) {
