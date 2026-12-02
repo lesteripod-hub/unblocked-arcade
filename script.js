@@ -2369,7 +2369,7 @@ function footballGame() {
   const rivalKeeper = {x: 748, y: 250, homeY: 250, r: 19, speed: 80, color: '#47c7ef', phase: 13, keeper: true};
   const teammate = {x: 145, y: 250, homeX: 145, homeY: 250, r: 15, speed: 145, color: '#b7ff32', phase: 4};
   const ball = {x: player.x + 22, y: player.y, z: 0, r: 8, vx: 0, vy: 0, vz: 0, loose: false};
-  const rivalKeeperBlockRange = 20;
+  const rivalKeeperBlockRange = 15;
   let facing = {x: 1, y: 0};
   let cameraX = player.x;
   let score = 0;
