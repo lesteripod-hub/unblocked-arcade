@@ -267,9 +267,10 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .hay-hud { position:absolute; z-index:2; top:8px; left:50%; width:min(94%, 600px); transform:translateX(-50%); padding:8px 11px; color:#fff; background:rgba(50,34,13,.9); border:2px solid #f1c56a; border-radius:7px; font-size:11px; line-height:1.5; font-weight:900; text-align:center; white-space:pre-line; pointer-events:none; }
 .hay-stats { display:block; }
 .hay-status { display:block; color:#ffe2a3; }
-.hay-shop { position:absolute; z-index:4; left:50%; bottom:10px; transform:translateX(-50%); display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:7px; width:min(94%, 670px); }
+.hay-shop { position:absolute; z-index:4; left:50%; bottom:10px; transform:translateX(-50%); display:grid; grid-template-columns:1.1fr repeat(3, 1fr); gap:7px; width:min(96%, 760px); }
 .hay-shop button { min-height:48px; padding:7px; border:2px solid var(--ink); border-radius:6px; background:#f3e5c4; color:var(--ink); font-size:11px; line-height:1.25; font-weight:900; cursor:pointer; touch-action:manipulation; }
 .hay-shop .hay-harvest-button { background:var(--lime); }
+.hay-shop .hay-sell-button { background:#ffd166; }
 .hay-shop button:disabled { opacity:.55; cursor:not-allowed; }
 .hay-crosshair { position:absolute; z-index:2; left:50%; top:50%; width:16px; height:16px; transform:translate(-50%,-50%); border:2px solid #fff; border-radius:50%; box-shadow:0 0 3px #000; pointer-events:none; }
 .hay-crosshair:before,.hay-crosshair:after { content:""; position:absolute; background:#fff; box-shadow:0 0 3px #000; }
@@ -306,6 +307,6 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   .runner-hud { top:5px; left:5px; width:calc(100% - 10px); padding:6px; font-size:10px; }
   .football-hud { top:4px; font-size:9px; padding:5px; }
   .hay-hud { top:4px; font-size:9px; padding:5px 7px; }
-  .hay-shop { bottom:7px; gap:4px; }
-  .hay-shop button { min-height:44px; padding:5px 3px; font-size:9px; }
+  .hay-shop { bottom:7px; grid-template-columns:repeat(2, 1fr); gap:4px; }
+  .hay-shop button { min-height:40px; padding:5px 3px; font-size:9px; }
 }

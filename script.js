@@ -1838,7 +1838,7 @@ function haystackTycoon3dGame() {
   canvas.width = 800;
   canvas.height = 500;
   canvas.className = 'haystack-tycoon-canvas';
-  canvas.setAttribute('aria-label', 'First-person haystack game. Use WASD to move, arrow keys or drag to look, and E to harvest hay.');
+  canvas.setAttribute('aria-label', 'First-person haystack game. Use WASD to move, arrows or drag to look, E to collect one hay, and E at the sell shop to sell your bag.');
   stage.appendChild(canvas);
   const gl = canvas.getContext('webgl', {antialias: true});
   const hud = document.createElement('div');
@@ -1861,11 +1861,14 @@ function haystackTycoon3dGame() {
   const harvestButton = document.createElement('button');
   harvestButton.type = 'button';
   harvestButton.className = 'hay-harvest-button';
+  const sellButton = document.createElement('button');
+  sellButton.type = 'button';
+  sellButton.className = 'hay-sell-button';
   const forkButton = document.createElement('button');
   forkButton.type = 'button';
   const rakeButton = document.createElement('button');
   rakeButton.type = 'button';
-  shop.append(harvestButton, forkButton, rakeButton);
+  shop.append(harvestButton, sellButton, forkButton, rakeButton);
   stage.appendChild(shop);
 
   const vertexSource = `
@@ -2002,23 +2005,24 @@ function haystackTycoon3dGame() {
     const value = Number.parseInt(localStorage.getItem(key) || '0', 10);
     return Number.isFinite(value) ? Math.max(0, value) : 0;
   }
-  let cash = readSave('haystackTycoonCash');
-  let totalHay = readSave('haystackTycoonHay');
-  let pitchforkLevel = Math.min(10, readSave('haystackTycoonPitchfork'));
-  let rakeLevel = Math.min(10, readSave('haystackTycoonRake'));
-  let hayOnStack = 0;
-  let statusMessage = 'Harvest hay and sell it to build your cash.';
-  let statusUntil = 4;
+  const hayPerBale = 10;
+  const stackCapacity = hayBales.length * hayPerBale;
+  const maxUpgradeLevel = 10;
+  const hasV2Save = localStorage.getItem('haystackTycoonV2Cash') !== null;
+  let cash = readSave(hasV2Save ? 'haystackTycoonV2Cash' : 'haystackTycoonCash');
+  let totalSold = readSave(hasV2Save ? 'haystackTycoonV2Sold' : 'haystackTycoonHay');
+  let bagCount = readSave('haystackTycoonV2Bag');
+  let bagLevel = Math.min(maxUpgradeLevel, readSave('haystackTycoonV2BagLevel'));
+  let rakeLevel = Math.min(maxUpgradeLevel, readSave('haystackTycoonV2RakeLevel'));
+  let hayOnStack = readSave('haystackTycoonV2StackProgress') % stackCapacity;
+  let statusMessage = 'Collect hay one piece at a time, then sell it at the shop.';
+  let statusUntil = 5;
   let elapsed = 0;
   let frame = 0;
   let lastTime = 0;
   let pointerId = null;
   let lastPointerX = 0;
   let lastPointerY = 0;
-  const hayPerBale = 10;
-  const stackCapacity = hayBales.length * hayPerBale;
-  const maxUpgradeLevel = 10;
-
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.cullFace(gl.BACK);
@@ -2026,46 +2030,65 @@ function haystackTycoon3dGame() {
   gl.clearColor(0.55, 0.81, 0.92, 1);
   gl.uniformMatrix4fv(projectionLocation, false, perspective(Math.PI / 3.4, canvas.width / canvas.height, 0.1, 90));
 
-  function harvestYield() {
-    return Math.floor((2 + pitchforkLevel * 2) * Math.pow(1.5, rakeLevel));
+  function bagCapacity() {
+    return 10 + bagLevel * 10;
+  }
+  function salePrice() {
+    return 1 + rakeLevel;
   }
   function forkCost() {
-    return 12 + pitchforkLevel * 18;
+    return 25 + bagLevel * 35;
   }
   function rakeCost() {
-    return 35 + rakeLevel * 35;
+    return 40 + rakeLevel * 45;
   }
   function saveProgress() {
-    localStorage.setItem('haystackTycoonCash', String(cash));
-    localStorage.setItem('haystackTycoonHay', String(totalHay));
-    localStorage.setItem('haystackTycoonPitchfork', String(pitchforkLevel));
-    localStorage.setItem('haystackTycoonRake', String(rakeLevel));
+    localStorage.setItem('haystackTycoonV2Cash', String(cash));
+    localStorage.setItem('haystackTycoonV2Sold', String(totalSold));
+    localStorage.setItem('haystackTycoonV2Bag', String(bagCount));
+    localStorage.setItem('haystackTycoonV2BagLevel', String(bagLevel));
+    localStorage.setItem('haystackTycoonV2RakeLevel', String(rakeLevel));
+    localStorage.setItem('haystackTycoonV2StackProgress', String(hayOnStack));
   }
   function showStatus(message) {
     statusMessage = message;
     statusUntil = elapsed + 3;
   }
   function updateShop() {
-    const harvestLabel = `HARVEST HAY · E  (+${harvestYield()})`;
-    const forkLabel = pitchforkLevel >= maxUpgradeLevel
-      ? 'PITCHFORK · MAX LEVEL'
-      : `PITCHFORK · +2 HAY · $${forkCost()}`;
+    const atStack = nearStack();
+    const atShop = nearShop();
+    const harvestLabel = `COLLECT 1 HAY · E  (${bagCount}/${bagCapacity()})`;
+    const sellLabel = atShop
+      ? `SELL ${bagCount} HAY · E  ($${bagCount * salePrice()})`
+      : `SELL AT SHOP · ${bagCount} HAY`;
+    const forkLabel = bagLevel >= maxUpgradeLevel
+      ? 'BIGGER BAG · MAX LEVEL'
+      : `BIGGER BAG · +10 CAPACITY · $${forkCost()}`;
     const rakeLabel = rakeLevel >= maxUpgradeLevel
       ? 'GOLDEN RAKE · MAX LEVEL'
-      : `GOLDEN RAKE · ×1.5 · $${rakeCost()}`;
+      : `GOLDEN RAKE · +$1 / HAY · $${rakeCost()}`;
     if (harvestButton.textContent !== harvestLabel) harvestButton.textContent = harvestLabel;
+    if (sellButton.textContent !== sellLabel) sellButton.textContent = sellLabel;
     if (forkButton.textContent !== forkLabel) forkButton.textContent = forkLabel;
     if (rakeButton.textContent !== rakeLabel) rakeButton.textContent = rakeLabel;
-    const forkDisabled = pitchforkLevel >= maxUpgradeLevel || cash < forkCost();
-    const rakeDisabled = rakeLevel >= maxUpgradeLevel || cash < rakeCost();
+    const harvestDisabled = !atStack || bagCount >= bagCapacity();
+    const sellDisabled = !atShop || bagCount === 0;
+    const forkDisabled = !atShop || bagLevel >= maxUpgradeLevel || cash < forkCost();
+    const rakeDisabled = !atShop || rakeLevel >= maxUpgradeLevel || cash < rakeCost();
+    if (harvestButton.disabled !== harvestDisabled) harvestButton.disabled = harvestDisabled;
+    if (sellButton.disabled !== sellDisabled) sellButton.disabled = sellDisabled;
     if (forkButton.disabled !== forkDisabled) forkButton.disabled = forkDisabled;
     if (rakeButton.disabled !== rakeDisabled) rakeButton.disabled = rakeDisabled;
   }
   function updateHud() {
-    const statsText = `CASH $${cash} · HAY SOLD ${totalHay}\nPITCHFORK ${pitchforkLevel}/${maxUpgradeLevel} · RAKE ${rakeLevel}/${maxUpgradeLevel} · +${harvestYield()} HAY / HARVEST`;
+    const statsText = `CASH $${cash} · BAG ${bagCount}/${bagCapacity()} · SOLD ${totalSold}\nSELL PRICE $${salePrice()} / HAY · BAG UPGRADE ${bagLevel}/${maxUpgradeLevel} · RAKE ${rakeLevel}/${maxUpgradeLevel}`;
     const statusText = elapsed < statusUntil
       ? statusMessage
-      : 'WASD MOVE · ARROWS / DRAG LOOK · E HARVEST';
+      : nearShop()
+        ? 'SELL SHOP · E SELL YOUR BAG · BUY UPGRADES HERE'
+        : nearStack()
+          ? bagCount >= bagCapacity() ? 'BAG FULL · VISIT THE SELL SHOP' : 'HAYSTACK · E COLLECTS ONE HAY'
+          : 'WASD MOVE · ARROWS / DRAG LOOK · COLLECT AT HAYSTACK · SELL AT SHOP';
     if (stats.textContent !== statsText) stats.textContent = statsText;
     if (status.textContent !== statusText) status.textContent = statusText;
     updateShop();
@@ -2075,43 +2098,78 @@ function haystackTycoon3dGame() {
     const nearestZ = Math.max(-6, Math.min(6, player.z));
     return {x: nearestX - player.x, z: nearestZ - player.z};
   }
-  function harvestHay() {
+  function isFacing(target) {
+    const distance = Math.hypot(target.x, target.z);
+    if (!distance) return true;
+    const facingX = Math.sin(player.yaw);
+    const facingZ = -Math.cos(player.yaw);
+    return (facingX * target.x + facingZ * target.z) / distance >= 0.2;
+  }
+  function nearStack() {
     const toStack = stackDistance();
     const distance = Math.hypot(toStack.x, toStack.z);
-    if (distance > 8.5) {
-      showStatus('Move closer to the haystack before harvesting.');
+    return distance <= 8.5 && isFacing(toStack);
+  }
+  function shopDistance() {
+    const nearestX = Math.max(11, Math.min(17, player.x));
+    const nearestZ = Math.max(6, Math.min(10, player.z));
+    return {x: nearestX - player.x, z: nearestZ - player.z};
+  }
+  function nearShop() {
+    const toShop = shopDistance();
+    return Math.hypot(toShop.x, toShop.z) <= 5.5 && isFacing(toShop);
+  }
+  function collectHay() {
+    if (!nearStack()) {
+      showStatus('Move close to the haystack and face it to collect hay.');
       return;
     }
-    if (distance > 0) {
-      const facingX = Math.sin(player.yaw);
-      const facingZ = -Math.cos(player.yaw);
-      if ((facingX * toStack.x + facingZ * toStack.z) / distance < 0.2) {
-        showStatus('Turn toward the haystack to harvest.');
-        return;
-      }
+    if (bagCount >= bagCapacity()) {
+      showStatus('Your bag is full. Sell your hay at the shop.');
+      return;
     }
-    const amount = harvestYield();
-    cash += amount;
-    totalHay += amount;
-    hayOnStack += amount;
+    bagCount++;
+    hayOnStack++;
     if (hayOnStack >= stackCapacity) {
       hayOnStack %= stackCapacity;
-      showStatus(`Sold ${amount} hay for $${amount}. A fresh stack is ready!`);
+      showStatus('Collected 1 hay. The haystack has been restocked!');
     } else {
-      showStatus(`Sold ${amount} hay for $${amount}!`);
+      showStatus(`Collected 1 hay · bag ${bagCount}/${bagCapacity()}.`);
     }
     saveProgress();
     updateHud();
   }
+  function sellHay() {
+    if (!nearShop()) {
+      showStatus('Go to the SELL SHOP counter to sell your bag.');
+      return;
+    }
+    if (bagCount === 0) {
+      showStatus('Your bag is empty. Collect hay from the haystack first.');
+      return;
+    }
+    const amount = bagCount;
+    const earnings = amount * salePrice();
+    cash += earnings;
+    totalSold += amount;
+    bagCount = 0;
+    saveProgress();
+    showStatus(`Sold ${amount} hay for $${earnings}!`);
+    updateHud();
+  }
   function buyUpgrade(type) {
+    if (!nearShop()) {
+      showStatus('Visit the SELL SHOP to buy upgrades.');
+      return;
+    }
     const cost = type === 'fork' ? forkCost() : rakeCost();
-    const level = type === 'fork' ? pitchforkLevel : rakeLevel;
+    const level = type === 'fork' ? bagLevel : rakeLevel;
     if (level >= maxUpgradeLevel || cash < cost) return;
     cash -= cost;
-    if (type === 'fork') pitchforkLevel++;
+    if (type === 'fork') bagLevel++;
     else rakeLevel++;
     saveProgress();
-    showStatus(type === 'fork' ? 'Pitchfork upgraded: +2 hay per harvest!' : 'Golden rake upgraded: 1.5× hay per harvest!');
+    showStatus(type === 'fork' ? `Bag upgraded: ${bagCapacity()} hay capacity!` : `Golden rake upgraded: $${salePrice()} per hay!`);
     updateHud();
   }
   function keyDown(event) {
@@ -2122,7 +2180,8 @@ function haystackTycoon3dGame() {
     }
     if (event.code === 'KeyE' && !event.repeat) {
       event.preventDefault();
-      harvestHay();
+      if (nearShop()) sellHay();
+      else collectHay();
     }
   }
   function keyUp(event) {
@@ -2148,7 +2207,9 @@ function haystackTycoon3dGame() {
     if (event.pointerId === pointerId) pointerId = null;
   }
   function collidesAt(x, z) {
-    return Math.abs(x) < 8.55 && Math.abs(z) < 6.55;
+    const stackCollision = Math.abs(x) < 8.55 && Math.abs(z) < 6.55;
+    const shopCollision = Math.abs(x - 14) < 3.25 && Math.abs(z - 8) < 2.25;
+    return stackCollision || shopCollision;
   }
   function updateMovement(dt) {
     const turn = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
@@ -2180,7 +2241,15 @@ function haystackTycoon3dGame() {
     ];
     gl.uniformMatrix4fv(viewLocation, false, lookAt(eye, target));
     box(0, -0.25, 0, 80, 0.5, 80, '#799b4e');
-    box(0, 0.015, 10, 7, 0.03, 9, '#b49a68');
+    box(0, 0.015, 8, 2, 0.03, 4, '#b49a68');
+    box(7, 0.015, 10, 14, 0.03, 2, '#b49a68');
+    box(14, 0.12, 8, 6, 0.24, 4, '#78532e');
+    box(14, 1.35, 6.15, 5.8, 2.25, 0.3, '#98552e');
+    box(11.2, 1.4, 8, 0.35, 2.5, 3.7, '#835127');
+    box(16.8, 1.4, 8, 0.35, 2.5, 3.7, '#835127');
+    box(14, 2.8, 8, 6.6, 0.35, 4.8, '#b74731');
+    box(14, 0.65, 9.75, 4.8, 1.1, 0.45, '#80542d');
+    box(14, 2, 9.72, 4.5, 1, 0.25, '#f1c56a');
     const removed = Math.min(hayBales.length - 1, Math.floor(hayOnStack / hayPerBale));
     for (let index = removed; index < hayBales.length; index++) {
       const bale = hayBales[index];
@@ -2199,7 +2268,8 @@ function haystackTycoon3dGame() {
     frame = requestAnimationFrame(loop);
   }
 
-  harvestButton.addEventListener('click', harvestHay);
+  harvestButton.addEventListener('click', collectHay);
+  sellButton.addEventListener('click', sellHay);
   forkButton.addEventListener('click', () => buyUpgrade('fork'));
   rakeButton.addEventListener('click', () => buyUpgrade('rake'));
   canvas.addEventListener('pointerdown', pointerDown);
