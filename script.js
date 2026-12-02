@@ -2444,7 +2444,7 @@ function footballGame() {
       ball.z = 0;
       ball.vx = facing.x * 510;
       ball.vy = facing.y * 510;
-      ball.vz = 190;
+      ball.vz = 220;
       ball.loose = true;
       possession = null;
     } else if (possession === 'rival' && now - lastTackle > 250) {
