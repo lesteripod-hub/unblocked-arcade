@@ -1858,6 +1858,7 @@ function haystackTycoon3dGame() {
   stage.appendChild(crosshair);
   const shop = document.createElement('div');
   shop.className = 'hay-shop';
+  shop.setAttribute('aria-label', 'Haystack actions and shop upgrades');
   const harvestButton = document.createElement('button');
   harvestButton.type = 'button';
   harvestButton.className = 'hay-harvest-button';
@@ -1870,6 +1871,27 @@ function haystackTycoon3dGame() {
   rakeButton.type = 'button';
   shop.append(harvestButton, sellButton, forkButton, rakeButton);
   stage.appendChild(shop);
+  const mobileControls = document.createElement('div');
+  mobileControls.className = 'hay-mobile-controls';
+  mobileControls.setAttribute('role', 'group');
+  mobileControls.setAttribute('aria-label', 'Touch movement controls');
+  [
+    {key: 'KeyW', label: 'Move forward', symbol: '▲', row: '1', column: '2'},
+    {key: 'KeyA', label: 'Move left', symbol: '◀', row: '2', column: '1'},
+    {key: 'KeyS', label: 'Move backward', symbol: '▼', row: '2', column: '2'},
+    {key: 'KeyD', label: 'Move right', symbol: '▶', row: '2', column: '3'}
+  ].forEach(control => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'hay-mobile-control';
+    button.dataset.key = control.key;
+    button.setAttribute('aria-label', control.label);
+    button.textContent = control.symbol;
+    button.style.gridRow = control.row;
+    button.style.gridColumn = control.column;
+    mobileControls.appendChild(button);
+  });
+  stage.appendChild(mobileControls);
 
   const vertexSource = `
     attribute vec3 aPosition;
@@ -2190,6 +2212,18 @@ function haystackTycoon3dGame() {
   function clearKeys() {
     keys.clear();
   }
+  function mobileControlDown(event) {
+    const button = event.target.closest('.hay-mobile-control');
+    if (!button) return;
+    event.preventDefault();
+    keys.add(button.dataset.key);
+    button.setPointerCapture(event.pointerId);
+  }
+  function mobileControlUp(event) {
+    const button = event.target.closest('.hay-mobile-control');
+    if (!button) return;
+    keys.delete(button.dataset.key);
+  }
   function pointerDown(event) {
     pointerId = event.pointerId;
     lastPointerX = event.clientX;
@@ -2272,6 +2306,10 @@ function haystackTycoon3dGame() {
   sellButton.addEventListener('click', sellHay);
   forkButton.addEventListener('click', () => buyUpgrade('fork'));
   rakeButton.addEventListener('click', () => buyUpgrade('rake'));
+  mobileControls.addEventListener('pointerdown', mobileControlDown);
+  mobileControls.addEventListener('pointerup', mobileControlUp);
+  mobileControls.addEventListener('pointercancel', mobileControlUp);
+  mobileControls.addEventListener('lostpointercapture', mobileControlUp);
   canvas.addEventListener('pointerdown', pointerDown);
   canvas.addEventListener('pointermove', pointerMove);
   canvas.addEventListener('pointerup', pointerUp);
@@ -2287,8 +2325,13 @@ function haystackTycoon3dGame() {
     window.removeEventListener('keydown', keyDown);
     window.removeEventListener('keyup', keyUp);
     window.removeEventListener('blur', clearKeys);
+    mobileControls.removeEventListener('pointerdown', mobileControlDown);
+    mobileControls.removeEventListener('pointerup', mobileControlUp);
+    mobileControls.removeEventListener('pointercancel', mobileControlUp);
+    mobileControls.removeEventListener('lostpointercapture', mobileControlUp);
     crosshair.remove();
     shop.remove();
+    mobileControls.remove();
     hud.remove();
     gl.deleteBuffer(cubeBuffer);
     gl.deleteProgram(program);

@@ -272,6 +272,7 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
 .hay-shop .hay-harvest-button { background:var(--lime); }
 .hay-shop .hay-sell-button { background:#ffd166; }
 .hay-shop button:disabled { opacity:.55; cursor:not-allowed; }
+.hay-mobile-controls { display:none; }
 .hay-crosshair { position:absolute; z-index:2; left:50%; top:50%; width:16px; height:16px; transform:translate(-50%,-50%); border:2px solid #fff; border-radius:50%; box-shadow:0 0 3px #000; pointer-events:none; }
 .hay-crosshair:before,.hay-crosshair:after { content:""; position:absolute; background:#fff; box-shadow:0 0 3px #000; }
 .hay-crosshair:before { width:2px; height:24px; left:5px; top:-6px; }
@@ -309,4 +310,19 @@ h1 em { color: var(--paper); font-style: normal; -webkit-text-stroke: 2px var(--
   .hay-hud { top:4px; font-size:9px; padding:5px 7px; }
   .hay-shop { bottom:7px; grid-template-columns:repeat(2, 1fr); gap:4px; }
   .hay-shop button { min-height:40px; padding:5px 3px; font-size:9px; }
+}
+@media (max-width: 700px), (pointer:coarse) {
+  .modal { padding:0; }
+  .modal-panel { width:100vw; height:100dvh; max-height:100dvh; border:0; box-shadow:none; }
+  .modal-head { height:58px; grid-template-columns:82px 1fr 52px; }
+  .modal-head h2 { font-size:16px; }
+  .back { font-size:11px; }
+  .game-stage { height:calc(100% - 58px); overflow:hidden; }
+  .game-stage canvas.haystack-tycoon-canvas { width:min(100%, 800px); max-height:66%; }
+  .hay-hud { top:5px; width:calc(100% - 12px); font-size:9px; padding:5px 7px; }
+  .hay-mobile-controls { position:absolute; z-index:4; left:12px; bottom:105px; display:grid; grid-template:repeat(2, 44px) / repeat(3, 44px); gap:4px; touch-action:none; }
+  .hay-mobile-control { width:44px; height:44px; padding:0; border:2px solid var(--ink); border-radius:8px; background:rgba(243,229,196,.92); color:var(--ink); font-size:20px; font-weight:900; box-shadow:2px 2px 0 rgba(17,17,22,.45); touch-action:none; user-select:none; }
+  .hay-mobile-control:active { background:var(--lime); transform:translate(1px,1px); }
+  .hay-shop { width:calc(100% - 12px); bottom:6px; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px; }
+  .hay-shop button { min-width:0; min-height:40px; padding:4px 2px; font-size:9px; }
 }
