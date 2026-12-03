@@ -58,6 +58,7 @@ function openGame(game, name) {
   if (game === 'pulse') activeCleanup = pulseGame();
   if (game === 'beat') activeCleanup = beatCircuitGame();
   if (game === 'runner') activeCleanup = runnerGame();
+  if (game === 'balloon-defense') activeCleanup = balloonBoroughDefenseGame();
   if (game === 'haystack-tycoon') activeCleanup = haystackTycoon3dGame();
   if (game === 'tiny-blocks') activeCleanup = tinyBlocksGame();
 }
@@ -1830,6 +1831,414 @@ function runnerGame() {
     hud.remove();
     gl.deleteBuffer(cubeBuffer);
     gl.deleteProgram(program);
+  };
+}
+
+function balloonBoroughDefenseGame() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 800;
+  canvas.height = 500;
+  canvas.className = 'balloon-defense-canvas';
+  canvas.setAttribute('aria-label', 'Balloon Borough Defense map. Choose a tower, then click grass away from the road to place it.');
+  stage.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  const hud = document.createElement('div');
+  hud.className = 'balloon-defense-hud';
+  const stats = document.createElement('span');
+  const status = document.createElement('span');
+  status.className = 'balloon-defense-status';
+  hud.append(stats, status);
+  stage.appendChild(hud);
+  const controls = document.createElement('div');
+  controls.className = 'balloon-defense-controls';
+  controls.setAttribute('aria-label', 'Tower selection and wave controls');
+  const towerTypes = {
+    dart: {name: 'DART', cost: 50, color: '#f5d365', damage: 1, range: 128, cooldown: 0.62, shotSpeed: 440},
+    chill: {name: 'CHILL', cost: 85, color: '#69dce5', damage: 0.5, range: 116, cooldown: 1.05, shotSpeed: 350, slow: 1.8},
+    cannon: {name: 'CANNON', cost: 130, color: '#ff805b', damage: 2, range: 142, cooldown: 1.45, shotSpeed: 300, splash: 52}
+  };
+  const towerButtons = {};
+  Object.keys(towerTypes).forEach(type => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.tower = type;
+    button.addEventListener('click', () => {
+      selectedTower = type;
+      showStatus(`${towerTypes[type].name} selected · tap open grass to place.`);
+      updateHud();
+    });
+    towerButtons[type] = button;
+    controls.appendChild(button);
+  });
+  const waveButton = document.createElement('button');
+  waveButton.type = 'button';
+  waveButton.className = 'defense-wave-button';
+  waveButton.addEventListener('click', startWave);
+  controls.appendChild(waveButton);
+  stage.appendChild(controls);
+  if (!ctx) {
+    status.textContent = '2D CANVAS IS NOT AVAILABLE IN THIS BROWSER.';
+    return () => {};
+  }
+
+  const route = [
+    {x: 0, y: 145}, {x: 160, y: 145}, {x: 160, y: 345},
+    {x: 335, y: 345}, {x: 335, y: 115}, {x: 515, y: 115},
+    {x: 515, y: 365}, {x: 690, y: 365}, {x: 690, y: 255}, {x: 800, y: 255}
+  ];
+  const routeLengths = [];
+  let routeLength = 0;
+  for (let index = 0; index < route.length - 1; index++) {
+    const length = Math.hypot(route[index + 1].x - route[index].x, route[index + 1].y - route[index].y);
+    routeLengths.push(length);
+    routeLength += length;
+  }
+  const buildings = [
+    [35, 38, 72, 58, '#d99d72'], [215, 38, 76, 63, '#e5c773'],
+    [375, 38, 86, 54, '#d78c75'], [580, 35, 75, 58, '#d7c88c'],
+    [35, 220, 74, 72, '#b7d4be'], [210, 218, 75, 76, '#d9afcb'],
+    [390, 205, 72, 72, '#e7cc8e'], [580, 185, 74, 58, '#add2d5'],
+    [210, 405, 70, 56, '#deb18d'], [385, 410, 78, 50, '#c6c3e8'],
+    [575, 418, 78, 48, '#d5a28f'], [735, 80, 52, 65, '#d4c599']
+  ];
+  const towers = [];
+  const balloons = [];
+  const shots = [];
+  let cash = 180;
+  let lives = 20;
+  let wave = 0;
+  let waveActive = false;
+  let spawnRemaining = 0;
+  let spawnTimer = 0;
+  let selectedTower = 'dart';
+  let message = 'Choose a tower, place it beside the road, then start a wave.';
+  let messageUntil = 5;
+  let elapsed = 0;
+  let previousTime = 0;
+  let animationFrame = 0;
+  let gameOver = false;
+  let pointer = null;
+
+  function showStatus(text) {
+    message = text;
+    messageUntil = elapsed + 3.5;
+  }
+  function updateHud() {
+    stats.textContent = `WAVE ${wave} · CASH $${cash} · TOWN HEALTH ${lives}`;
+    status.textContent = elapsed < messageUntil
+      ? message
+      : 'CHOOSE A TOWER · PLACE IT BESIDE THE ROAD · DEFEND THE TOWN';
+    Object.keys(towerTypes).forEach(type => {
+      const specs = towerTypes[type];
+      const button = towerButtons[type];
+      const label = `${specs.name} TOWER · $${specs.cost}`;
+      if (button.textContent !== label) button.textContent = label;
+      button.classList.toggle('selected', selectedTower === type);
+      button.disabled = cash < specs.cost || gameOver;
+    });
+    waveButton.textContent = gameOver ? 'RESTART GAME' : waveActive ? `WAVE ${wave} INCOMING` : `START WAVE ${wave + 1}`;
+    waveButton.disabled = waveActive;
+  }
+  function pointOnRoute(distance) {
+    let remaining = Math.max(0, Math.min(distance, routeLength));
+    for (let index = 0; index < routeLengths.length; index++) {
+      const segmentLength = routeLengths[index];
+      if (remaining <= segmentLength) {
+        const start = route[index], end = route[index + 1];
+        const ratio = segmentLength ? remaining / segmentLength : 0;
+        return {x: start.x + (end.x - start.x) * ratio, y: start.y + (end.y - start.y) * ratio};
+      }
+      remaining -= segmentLength;
+    }
+    return route[route.length - 1];
+  }
+  function distanceFromRoute(x, y) {
+    let minimum = Infinity;
+    for (let index = 0; index < route.length - 1; index++) {
+      const start = route[index], end = route[index + 1];
+      const dx = end.x - start.x, dy = end.y - start.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const ratio = Math.max(0, Math.min(1, ((x - start.x) * dx + (y - start.y) * dy) / lengthSquared));
+      minimum = Math.min(minimum, Math.hypot(x - (start.x + dx * ratio), y - (start.y + dy * ratio)));
+    }
+    return minimum;
+  }
+  function placementError(x, y) {
+    if (x < 24 || x > 776 || y < 24 || y > 476) return 'Place towers inside the town map.';
+    if (distanceFromRoute(x, y) < 62) return 'Keep towers off the road so balloons can get through.';
+    if (buildings.some(([bx, by, width, height]) => x >= bx - 20 && x <= bx + width + 20 && y >= by - 20 && y <= by + height + 20)) {
+      return 'Keep towers clear of the town buildings.';
+    }
+    if (towers.some(tower => Math.hypot(tower.x - x, tower.y - y) < 42)) return 'Leave a little space between towers.';
+    return '';
+  }
+  function placeTower(x, y) {
+    const specs = towerTypes[selectedTower];
+    const error = placementError(x, y);
+    if (error) {
+      showStatus(error);
+    } else if (cash < specs.cost) {
+      showStatus(`You need $${specs.cost} for a ${specs.name} tower.`);
+    } else {
+      cash -= specs.cost;
+      towers.push({x, y, type: selectedTower, cooldown: 0});
+      showStatus(`${specs.name} tower placed!`);
+    }
+    updateHud();
+  }
+  function startWave() {
+    if (gameOver) {
+      cash = 180;
+      lives = 20;
+      wave = 0;
+      towers.length = 0;
+      balloons.length = 0;
+      shots.length = 0;
+      gameOver = false;
+    }
+    if (waveActive) return;
+    wave++;
+    spawnRemaining = 5 + wave * 2;
+    spawnTimer = 0;
+    waveActive = true;
+    showStatus(`Wave ${wave} is on the way!`);
+    updateHud();
+  }
+  function spawnBalloon() {
+    const hp = 1 + Math.floor((wave - 1) / 3);
+    balloons.push({
+      distance: 0,
+      speed: Math.min(118, 52 + wave * 3),
+      hp,
+      maxHp: hp,
+      slowUntil: 0,
+      color: ['#ff6e79', '#ffc857', '#62d8df', '#b994ff'][(wave - 1) % 4]
+    });
+  }
+  function damageBalloon(balloon, damage) {
+    if (!balloons.includes(balloon)) return;
+    balloon.hp -= damage;
+    if (balloon.hp <= 0) {
+      balloons.splice(balloons.indexOf(balloon), 1);
+      cash += 8 + Math.floor(wave * 1.5);
+    }
+  }
+  function update(dt) {
+    elapsed += dt;
+    if (waveActive) {
+      spawnTimer -= dt;
+      if (spawnRemaining > 0 && spawnTimer <= 0) {
+        spawnBalloon();
+        spawnRemaining--;
+        spawnTimer = 0.78;
+      }
+    }
+    for (let index = balloons.length - 1; index >= 0; index--) {
+      const balloon = balloons[index];
+      balloon.distance += balloon.speed * dt * (balloon.slowUntil > elapsed ? 0.52 : 1);
+      if (balloon.distance >= routeLength) {
+        balloons.splice(index, 1);
+        lives--;
+        if (lives <= 0) {
+          lives = 0;
+          gameOver = true;
+          waveActive = false;
+          spawnRemaining = 0;
+          showStatus('The town was overrun. Restart to defend it again.');
+        }
+      }
+    }
+    towers.forEach(tower => {
+      tower.cooldown -= dt;
+      if (tower.cooldown > 0) return;
+      const specs = towerTypes[tower.type];
+      let target = null;
+      let highestProgress = -1;
+      balloons.forEach(balloon => {
+        const position = pointOnRoute(balloon.distance);
+        if (Math.hypot(position.x - tower.x, position.y - tower.y) <= specs.range && balloon.distance > highestProgress) {
+          target = balloon;
+          highestProgress = balloon.distance;
+        }
+      });
+      if (target) {
+        shots.push({x: tower.x, y: tower.y, target, type: tower.type, speed: specs.shotSpeed, damage: specs.damage});
+        tower.cooldown = specs.cooldown;
+      }
+    });
+    for (let index = shots.length - 1; index >= 0; index--) {
+      const shot = shots[index];
+      if (!balloons.includes(shot.target)) {
+        shots.splice(index, 1);
+        continue;
+      }
+      const target = pointOnRoute(shot.target.distance);
+      const dx = target.x - shot.x, dy = target.y - shot.y;
+      const distance = Math.hypot(dx, dy);
+      const step = shot.speed * dt;
+      if (distance <= step + 12) {
+        shots.splice(index, 1);
+        if (shot.type === 'cannon') {
+          balloons.slice().forEach(balloon => {
+            const position = pointOnRoute(balloon.distance);
+            if (Math.hypot(position.x - target.x, position.y - target.y) <= towerTypes.cannon.splash) {
+              damageBalloon(balloon, shot.damage);
+            }
+          });
+        } else {
+          damageBalloon(shot.target, shot.damage);
+          if (shot.type === 'chill' && balloons.includes(shot.target)) shot.target.slowUntil = elapsed + towerTypes.chill.slow;
+        }
+      } else {
+        shot.x += dx / distance * step;
+        shot.y += dy / distance * step;
+      }
+    }
+    if (waveActive && spawnRemaining === 0 && balloons.length === 0) {
+      waveActive = false;
+      const bonus = 25 + wave * 5;
+      cash += bonus;
+      showStatus(`Wave ${wave} cleared! Town bonus: $${bonus}.`);
+    }
+    updateHud();
+  }
+  function drawTown() {
+    ctx.fillStyle = '#7baa62';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = 'rgba(255,255,255,.09)';
+    ctx.lineWidth = 1;
+    for (let x = 20; x < canvas.width; x += 40) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+    for (let y = 20; y < canvas.height; y += 40) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+    }
+    buildings.forEach(([x, y, width, height, color], index) => {
+      ctx.fillStyle = 'rgba(33,50,33,.24)';
+      ctx.fillRect(x + 5, y + 6, width, height);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, width, height);
+      ctx.fillStyle = '#925f55';
+      ctx.beginPath();
+      ctx.moveTo(x - 5, y + 6);
+      ctx.lineTo(x + width / 2, y - 10);
+      ctx.lineTo(x + width + 5, y + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff2c4';
+      ctx.fillRect(x + width * 0.2, y + height * 0.35, 12, 14);
+      ctx.fillRect(x + width * 0.65, y + height * 0.35, 12, 14);
+      ctx.fillStyle = '#805342';
+      ctx.fillRect(x + width * 0.43, y + height - 23, 16, 23);
+      if (index === 0) {
+        ctx.fillStyle = '#263d2c';
+        ctx.font = 'bold 12px Arial';
+        ctx.fillText('MAPLE BOROUGH', 32, 24);
+      }
+    });
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#68533a';
+    ctx.lineWidth = 76;
+    ctx.beginPath();
+    route.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+    ctx.stroke();
+    ctx.strokeStyle = '#c9ad76';
+    ctx.lineWidth = 64;
+    ctx.beginPath();
+    route.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,245,206,.48)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 14]);
+    ctx.beginPath();
+    route.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#3d4931';
+    ctx.font = 'bold 12px Arial';
+    ctx.fillText('IN', 12, 119);
+    ctx.fillText('OUT', 762, 230);
+  }
+  function draw() {
+    drawTown();
+    towers.forEach(tower => {
+      const specs = towerTypes[tower.type];
+      if (pointer && pointer.valid && tower.type === selectedTower) {
+        ctx.beginPath();
+        ctx.arc(tower.x, tower.y, specs.range, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,.06)';
+        ctx.fill();
+      }
+      ctx.fillStyle = '#334538';
+      ctx.beginPath(); ctx.arc(tower.x, tower.y + 6, 18, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = specs.color;
+      ctx.beginPath(); ctx.arc(tower.x, tower.y, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#27312a'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(tower.x, tower.y); ctx.lineTo(tower.x + 15, tower.y - 7); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(tower.x - 4, tower.y - 4, 3, 0, Math.PI * 2); ctx.fill();
+    });
+    shots.forEach(shot => {
+      ctx.fillStyle = shot.type === 'cannon' ? '#fff0b0' : shot.type === 'chill' ? '#b7fbff' : '#f8f2d5';
+      ctx.beginPath(); ctx.arc(shot.x, shot.y, shot.type === 'cannon' ? 7 : 4, 0, Math.PI * 2); ctx.fill();
+    });
+    balloons.forEach(balloon => {
+      const position = pointOnRoute(balloon.distance);
+      ctx.strokeStyle = '#504b53'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(position.x, position.y + 11); ctx.lineTo(position.x - 3, position.y + 24); ctx.stroke();
+      ctx.fillStyle = balloon.color;
+      ctx.beginPath(); ctx.ellipse(position.x, position.y, 12, 16, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.7)';
+      ctx.beginPath(); ctx.ellipse(position.x - 4, position.y - 6, 3, 5, -.4, 0, Math.PI * 2); ctx.fill();
+      if (balloon.maxHp > 1) {
+        ctx.fillStyle = '#28312a'; ctx.fillRect(position.x - 13, position.y - 23, 26, 4);
+        ctx.fillStyle = '#a8ef78'; ctx.fillRect(position.x - 13, position.y - 23, 26 * Math.max(0, balloon.hp) / balloon.maxHp, 4);
+      }
+    });
+    if (pointer) {
+      const valid = !placementError(pointer.x, pointer.y);
+      pointer.valid = valid;
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = valid ? towerTypes[selectedTower].color : '#f45f66';
+      ctx.beginPath(); ctx.arc(pointer.x, pointer.y, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  function pointerPosition(event) {
+    const bounds = canvas.getBoundingClientRect();
+    return {x: (event.clientX - bounds.left) * canvas.width / bounds.width, y: (event.clientY - bounds.top) * canvas.height / bounds.height};
+  }
+  function pointerMove(event) {
+    pointer = pointerPosition(event);
+  }
+  function pointerLeave() {
+    pointer = null;
+  }
+  function pointerDown(event) {
+    event.preventDefault();
+    const point = pointerPosition(event);
+    placeTower(point.x, point.y);
+  }
+  function loop(now) {
+    const dt = Math.min((now - (previousTime || now)) / 1000, 0.05);
+    previousTime = now;
+    update(dt);
+    draw();
+    animationFrame = requestAnimationFrame(loop);
+  }
+  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointerleave', pointerLeave);
+  canvas.addEventListener('pointerdown', pointerDown);
+  animationFrame = requestAnimationFrame(loop);
+  updateHud();
+  return () => {
+    cancelAnimationFrame(animationFrame);
+    canvas.removeEventListener('pointermove', pointerMove);
+    canvas.removeEventListener('pointerleave', pointerLeave);
+    canvas.removeEventListener('pointerdown', pointerDown);
+    hud.remove();
+    controls.remove();
   };
 }
 
